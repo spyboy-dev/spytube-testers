@@ -74,13 +74,13 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           script: |
-            adb shell settings put system font_scale ${{ matrix.font }}
-            adb shell setprop persist.sys.locale ${{ matrix.locale }}
-            adb shell cmd locale set-app-locales com.spytube.app --user 0 --locales ${{ matrix.locale }} || true
-            adb shell cmd uimode night ${{ matrix.dark }}
-            adb shell settings put system accelerometer_rotation 0
-            adb shell settings put system user_rotation ${{ matrix.rotation }}
+            adb shell settings put system font_scale ${{ matrix.font }} || true
+            adb shell setprop persist.sys.locale ${{ matrix.locale }} || true
+            adb shell cmd uimode night ${{ matrix.dark }} || true
+            adb shell settings put system accelerometer_rotation 0 || true
+            adb shell settings put system user_rotation ${{ matrix.rotation }} || true
             adb install -r app-debug.apk
+            adb shell cmd locale set-app-locales com.spytube.app --user 0 --locales ${{ matrix.locale }} || true
             python3 scripts/explore.py results/${{ matrix.persona }} ${{ matrix.persona }}
       - uses: actions/upload-artifact@v4
         if: always()
