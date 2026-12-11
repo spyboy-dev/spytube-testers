@@ -6,9 +6,6 @@ on:
       ref:
         description: Branch or SHA of spyboi-dev/spytube to test
         default: main
-      personas:
-        description: Comma list, or all
-        default: all
 
 jobs:
   build:
@@ -34,38 +31,29 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 20
       matrix:
         include:
-          - persona: small
-            api: 34
-            profile: Nexus 5X
-            font: "1.3"
-            locale: en-US
-          - persona: pixel
-            api: 35
-            profile: pixel_7
-            font: "1.0"
-            locale: en-US
-          - persona: hindi
-            api: 35
-            profile: pixel_7
-            font: "1.15"
-            locale: hi-IN
-          - persona: rtl
-            api: 34
-            profile: pixel_6
-            font: "1.0"
-            locale: ar-EG
-          - persona: tablet
-            api: 35
-            profile: Nexus 10
-            font: "1.0"
-            locale: en-US
-          - persona: bigtext
-            api: 35
-            profile: pixel_7
-            font: "2.0"
-            locale: en-US
+          - { persona: tiny,        api: 30, profile: "Nexus 5X", font: "1.3",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: small-old,   api: 30, profile: "Nexus 6P", font: "1.0",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: pixel6-a31,  api: 31, profile: pixel_6,    font: "1.0",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: pixel6-a32,  api: 32, profile: pixel_6,    font: "1.0",  locale: en-GB, dark: "no",  rotation: "0" }
+          - { persona: pixel7-a33,  api: 33, profile: pixel_7,    font: "1.0",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: pixel7-a34,  api: 34, profile: pixel_7,    font: "1.0",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: pixel7-a35,  api: 35, profile: pixel_7,    font: "1.0",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: tablet9,     api: 33, profile: "Nexus 9",  font: "1.0",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: tablet10,    api: 35, profile: "Nexus 10", font: "1.0",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: tablet-land, api: 34, profile: "Nexus 10", font: "1.0",  locale: en-US, dark: "no",  rotation: "1" }
+          - { persona: hindi,       api: 35, profile: pixel_7,    font: "1.15", locale: hi-IN, dark: "no",  rotation: "0" }
+          - { persona: hindi-big,   api: 34, profile: pixel_6,    font: "1.5",  locale: hi-IN, dark: "no",  rotation: "0" }
+          - { persona: rtl-ar,      api: 34, profile: pixel_6,    font: "1.0",  locale: ar-EG, dark: "no",  rotation: "0" }
+          - { persona: rtl-ur,      api: 35, profile: pixel_7,    font: "1.0",  locale: ur-PK, dark: "no",  rotation: "0" }
+          - { persona: ja,          api: 35, profile: pixel_7,    font: "1.0",  locale: ja-JP, dark: "no",  rotation: "0" }
+          - { persona: zh,          api: 33, profile: pixel_6,    font: "1.0",  locale: zh-CN, dark: "no",  rotation: "0" }
+          - { persona: bigtext,     api: 35, profile: pixel_7,    font: "2.0",  locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: smalltext,   api: 34, profile: pixel_6,    font: "0.85", locale: en-US, dark: "no",  rotation: "0" }
+          - { persona: dark,        api: 35, profile: pixel_7,    font: "1.0",  locale: en-US, dark: "yes", rotation: "0" }
+          - { persona: perms,       api: 35, profile: pixel_7,    font: "1.3",  locale: en-IN, dark: "no",  rotation: "0" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -80,6 +68,10 @@ jobs:
           script: |
             adb shell settings put system font_scale ${{ matrix.font }}
             adb shell setprop persist.sys.locale ${{ matrix.locale }}
+            adb shell cmd locale set-app-locales com.spytube.app --user 0 --locales ${{ matrix.locale }} || true
+            adb shell cmd uimode night ${{ matrix.dark }}
+            adb shell settings put system accelerometer_rotation 0
+            adb shell settings put system user_rotation ${{ matrix.rotation }}
             adb install -r app-debug.apk
             python3 scripts/explore.py results/${{ matrix.persona }} ${{ matrix.persona }}
       - uses: actions/upload-artifact@v4
