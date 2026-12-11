@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SPYTube persona explorer: drives adb through the main flows,
+"""SPYTube persona explorer v2: drives adb through the main flows,
 screenshotting every step and dumping the UI hierarchy.
 
 Usage: explore.py <outdir> <persona-name>
@@ -28,6 +28,21 @@ def adb(*args, timeout=60):
     return sh("adb", *args, timeout=timeout)
 
 
+def foreground_pkg():
+    out = adb("shell", "dumpsys", "window", "windows").stdout
+    m = re.search(r"mCurrentFocus=Window\{[^}]*\s(\S+)/", out)
+    if m:
+        return m.group(1)
+    m = re.search(r"mFocusedApp=ActivityRecord\{[^}]*\s(\S+)/", out)
+    return m.group(1) if m else ""
+
+
+def ensure_app():
+    if foreground_pkg() != PKG:
+        adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+        time.sleep(4)
+
+
 def shot(name):
     global step_no
     step_no += 1
@@ -35,7 +50,8 @@ def shot(name):
     with open(path, "wb") as fh:
         fh.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout)
     dump = dump_ui()
-    log.append({"step": step_no, "name": name, "shot": os.path.basename(path), "texts": texts(dump)[:40]})
+    log.append({"step": step_no, "name": name, "shot": os.path.basename(path),
+                "fg": foreground_pkg(), "texts": texts(dump)[:40]})
     return dump
 
 
@@ -53,9 +69,7 @@ def texts(root):
         return []
     seen = []
     for node in root.iter("node"):
-        t = (node.get("text") or "").strip()
-        d = (node.get("content-desc") or "").strip()
-        for v in (t, d):
+        for v in ((node.get("text") or "").strip(), (node.get("content-desc") or "").strip()):
             if v and v not in seen:
                 seen.append(v)
     return seen
@@ -95,43 +109,67 @@ def tap_text(root, *needles, contains=False):
     return False
 
 
+def screen_size():
+    out = adb("shell", "wm", "size").stdout
+    m = re.search(r"(\d+)x(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
+
+
 def swipe_up():
-    size = adb("shell", "wm", "size").stdout
-    m = re.search(r"(\d+)x(\d+)", size)
-    w, h = (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
+    w, h = screen_size()
     adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.75)), str(w // 2), str(int(h * 0.3)), "300")
-    time.sleep(1.0)
+    time.sleep(1.2)
+
+
+def dismiss_dialogs(root):
+    for label in ("Start Watching", "Wait", "GOT IT", "Got it", "OK", "Later", "Skip", "Close", "Dismiss"):
+        if tap_text(root, label, contains=(label == "Start Watching")):
+            time.sleep(1.5)
+            return dump_ui()
+    return root
+
+
+def first_poster_tap(root):
+    """Tap the first large clickable card in the lower two thirds."""
+    w, h = screen_size()
+    best = None
+    if root is not None:
+        for node in root.iter("node"):
+            if node.get("clickable") != "true":
+                continue
+            m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+            if not m:
+                continue
+            x1, y1, x2, y2 = map(int, m.groups())
+            if (x2 - x1) > w * 0.2 and (y2 - y1) > h * 0.08 and y1 > h * 0.25:
+                best = ((x1 + x2) // 2, (y1 + y2) // 2)
+                break
+    tap(*(best or (int(w * 0.25), int(h * 0.4))))
 
 
 def main():
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
-    time.sleep(6)
+    time.sleep(8)
     root = shot("launch")
-    # Dismiss any welcome/update dialog buttons if present
-    for label in ("OK", "Got it", "Later", "Skip", "Close", "Dismiss"):
-        if tap_text(root, label):
-            root = shot("after-dialog")
-            break
+    root = dismiss_dialogs(root)
+    root = shot("home")
 
     swipe_up()
     root = shot("home-scroll")
 
-    # Open first poster: tap center of screen content area
-    size = adb("shell", "wm", "size").stdout
-    m = re.search(r"(\d+)x(\d+)", size)
-    w, h = (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
-    tap(int(w * 0.25), int(h * 0.35))
-    time.sleep(3)
+    first_poster_tap(root)
+    time.sleep(4)
     root = shot("detail")
 
     played = tap_text(root, "Play", contains=True)
     if played:
-        time.sleep(8)
+        time.sleep(20)
         root = shot("player")
-        tap(w // 2, h // 2)  # show controls
+        w, h = screen_size()
+        tap(w // 2, h // 2)
         root = shot("player-controls")
-        if tap_text(root, "Next Episode", contains=True):
-            time.sleep(6)
+        if tap_text(root, "Next", contains=True):
+            time.sleep(10)
             root = shot("next-episode")
         adb("shell", "input", "keyevent", "4")
         time.sleep(2)
@@ -141,29 +179,38 @@ def main():
 
     adb("shell", "input", "keyevent", "4")
     time.sleep(2)
+    ensure_app()
     root = shot("home-again")
+    root = dismiss_dialogs(root)
 
     if tap_text(root, "Search", contains=True):
         time.sleep(2)
         root = shot("search")
         adb("shell", "input", "text", "avengers")
-        time.sleep(3)
+        time.sleep(4)
         root = shot("search-results")
         adb("shell", "input", "keyevent", "4")
+        time.sleep(1)
+        adb("shell", "input", "keyevent", "4")
 
+    ensure_app()
     root = shot("pre-tabs")
-    for tab in ("Movies", "Live TV", "Downloads", "My List", "Home"):
+    for tab in ("Movies", "Live TV", "Offline", "Home"):
         if tap_text(root, tab, contains=True):
-            time.sleep(2.5)
+            time.sleep(3)
             root = shot("tab-" + tab.lower().replace(" ", "-"))
+            if tab == "Live TV":
+                time.sleep(8)
+                root = shot("tab-live-tv-loaded")
 
-    adb("logcat", "-d", "-t", "300")
+    full = adb("logcat", "-d", timeout=120).stdout
     with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
-        fh.write(adb("logcat", "-d", "-t", "400").stdout)
-    crash = "FATAL EXCEPTION" in open(os.path.join(OUT, "logcat.txt")).read()
+        fh.write(full)
+    crash = "FATAL EXCEPTION" in full
+    anr = "ANR in com.spytube.app" in full
     with open(os.path.join(OUT, "steps.json"), "w") as fh:
-        json.dump({"persona": PERSONA, "crash_in_logcat": crash, "steps": log}, fh, indent=2)
-    print(f"persona {PERSONA}: {step_no} steps, crash={crash}")
+        json.dump({"persona": PERSONA, "crash_in_logcat": crash, "anr_in_logcat": anr, "steps": log}, fh, indent=2)
+    print(f"persona {PERSONA}: {step_no} steps, crash={crash}, anr={anr}")
 
 
 if __name__ == "__main__":
