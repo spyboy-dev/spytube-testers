@@ -186,7 +186,15 @@ def main():
     root = shot("home-again")
     root = dismiss_dialogs(root)
 
-    # Long-press a poster: iOS context menu
+    # Long-press a poster: iOS context menu. Make sure we are on Home first;
+    # the player flow can leave us in the player or on detail.
+    for _ in range(3):
+        root = dump_ui()
+        if find(root, "Top 10", contains=True) or find(root, "Trending", contains=True):
+            break
+        adb("shell", "input", "keyevent", "4")
+        time.sleep(2)
+    root = shot("pre-context-menu")
     w, h = screen_size()
     adb("shell", "input", "swipe", str(w // 3), str(int(h * 0.72)), str(w // 3), str(int(h * 0.72)), "900")
     time.sleep(2)
