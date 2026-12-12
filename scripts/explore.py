@@ -155,11 +155,14 @@ def main():
     root = shot("home")
 
     swipe_up()
+    swipe_up()
     root = shot("home-scroll")
 
     first_poster_tap(root)
     time.sleep(4)
     root = shot("detail")
+    swipe_up()
+    root = shot("detail-scroll")
 
     played = tap_text(root, "Play", contains=True)
     if played:
@@ -182,6 +185,14 @@ def main():
     ensure_app()
     root = shot("home-again")
     root = dismiss_dialogs(root)
+
+    # Long-press a poster: iOS context menu
+    w, h = screen_size()
+    adb("shell", "input", "swipe", str(w // 3), str(int(h * 0.72)), str(w // 3), str(int(h * 0.72)), "900")
+    time.sleep(2)
+    root = shot("poster-context-menu")
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(1)
 
     if tap_text(root, "Search", contains=True):
         time.sleep(2)
