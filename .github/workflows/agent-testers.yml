@@ -4,17 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch or SHA of spyboi-dev/spytube to test
+        description: Branch or SHA of gitlab.com/spyboi/spytube to test
         default: main
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: spyboi-dev/spytube
-          ref: ${{ inputs.ref }}
+      # Source of truth is GitLab; the GitHub mirror can lag behind it.
+      - name: Clone SPYTube from GitLab
+        run: |
+          git clone https://gitlab.com/spyboi/spytube.git .
+          git checkout ${{ inputs.ref }}
+          git log -1 --oneline
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
