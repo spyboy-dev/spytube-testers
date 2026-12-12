@@ -215,7 +215,8 @@ def main():
     ensure_app()
     root = shot("pre-tabs")
     for tab in ("Movies", "Live TV", "Offline", "Home"):
-        if tap_text(root, tab, contains=True):
+        # Exact label match so "Top 10 Movies" headers do not win the tap.
+        if tap_text(root, tab) or tap_text(root, tab, contains=True):
             time.sleep(3)
             root = shot("tab-" + tab.lower().replace(" ", "-"))
             if tab == "Live TV":
