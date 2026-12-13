@@ -196,7 +196,23 @@ def main():
         time.sleep(2)
     root = shot("pre-context-menu")
     w, h = screen_size()
-    adb("shell", "input", "swipe", str(w // 3), str(int(h * 0.72)), str(w // 3), str(int(h * 0.72)), "900")
+    # Long-press the center of a real poster card from the UI dump.
+    # Fixed fractions landed in the gap between posters (w//3, 0.72h),
+    # so the context menu never opened and the shot matched pre-menu.
+    target = None
+    if root is not None:
+        for node in root.iter("node"):
+            if node.get("clickable") != "true":
+                continue
+            m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+            if not m:
+                continue
+            x1, y1, x2, y2 = map(int, m.groups())
+            if (x2 - x1) > w * 0.2 and (y2 - y1) > h * 0.08 and h * 0.15 < y1 and y2 < h * 0.88:
+                target = ((x1 + x2) // 2, (y1 + y2) // 2)
+                break
+    tx, ty = target or (w // 6, int(h * 0.5))
+    adb("shell", "input", "swipe", str(tx), str(ty), str(tx), str(ty), "900")
     time.sleep(2)
     root = shot("poster-context-menu")
     adb("shell", "input", "keyevent", "4")
