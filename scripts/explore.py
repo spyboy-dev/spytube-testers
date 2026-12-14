@@ -121,6 +121,42 @@ def swipe_up():
     time.sleep(1.2)
 
 
+def expand_navbar(root):
+    """Icon-only tab bar minimizes on scroll and minimized tabs clear
+    their semantics, so tab content descriptions vanish from the dump.
+    Expand the pill first: tap the small clickable node at bottom left,
+    else scroll up (the app expands on upward scroll). Returns a fresh
+    dump once an exact tab description is visible, else the last dump.
+    Run 49383289479: contains matching tapped the Top 10 Movies header
+    and 12 of 16 personas never left Home."""
+    if find(root, "Movies") or find(root, "Offline"):
+        return root
+    w, h = screen_size()
+    if root is not None:
+        for node in root.iter("node"):
+            if node.get("clickable") != "true":
+                continue
+            m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+            if not m:
+                continue
+            x1, y1, x2, y2 = map(int, m.groups())
+            if x1 < w * 0.2 and y1 > h * 0.75 and (x2 - x1) < w * 0.3 and (y2 - y1) < h * 0.1:
+                tap((x1 + x2) // 2, (y1 + y2) // 2)
+                time.sleep(1.5)
+                root = dump_ui()
+                if find(root, "Movies") or find(root, "Offline"):
+                    return root
+                break
+    for _ in range(3):
+        adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.35)),
+            str(w // 2), str(int(h * 0.8)), "300")
+        time.sleep(1.2)
+        root = dump_ui()
+        if find(root, "Movies") or find(root, "Offline"):
+            break
+    return root
+
+
 def dismiss_dialogs(root):
     # Loop: a system ANR dialog ("Wait") can sit over the app welcome
     # sheet ("Start Watching"), so one tap is not enough. Run
@@ -228,7 +264,8 @@ def main():
     adb("shell", "input", "keyevent", "4")
     time.sleep(1)
 
-    if tap_text(root, "Search", contains=True):
+    root = expand_navbar(root)
+    if tap_text(root, "Search"):
         time.sleep(2)
         root = shot("search")
         adb("shell", "input", "text", "avengers")
@@ -241,13 +278,18 @@ def main():
     ensure_app()
     root = shot("pre-tabs")
     for tab in ("Movies", "Live TV", "Offline", "Home"):
-        # Exact label match so "Top 10 Movies" headers do not win the tap.
-        if tap_text(root, tab) or tap_text(root, tab, contains=True):
+        # Exact content description only, after expanding the minimized
+        # pill. Contains matching taps section headers like Top 10
+        # Movies and the tab never switches (run 49383289479).
+        root = expand_navbar(root)
+        if tap_text(root, tab):
             time.sleep(3)
             root = shot("tab-" + tab.lower().replace(" ", "-"))
             if tab == "Live TV":
                 time.sleep(8)
                 root = shot("tab-live-tv-loaded")
+        else:
+            log.append({"note": f"tab {tab} not found after expand"})
 
     full = adb("logcat", "-d", timeout=120).stdout
     with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
