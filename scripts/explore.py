@@ -122,10 +122,19 @@ def swipe_up():
 
 
 def dismiss_dialogs(root):
-    for label in ("Start Watching", "Wait", "GOT IT", "Got it", "OK", "Later", "Skip", "Close", "Dismiss"):
-        if tap_text(root, label, contains=(label == "Start Watching")):
-            time.sleep(1.5)
-            return dump_ui()
+    # Loop: a system ANR dialog ("Wait") can sit over the app welcome
+    # sheet ("Start Watching"), so one tap is not enough. Run
+    # 49276483691 lost home-scroll/detail/context-menu shots to that.
+    for _ in range(6):
+        tapped = False
+        for label in ("Wait", "Start Watching", "GOT IT", "Got it", "OK", "Later", "Skip", "Close", "Dismiss"):
+            if tap_text(root, label, contains=(label == "Start Watching")):
+                time.sleep(1.5)
+                root = dump_ui()
+                tapped = True
+                break
+        if not tapped:
+            break
     return root
 
 
@@ -156,6 +165,7 @@ def main():
 
     swipe_up()
     swipe_up()
+    dismiss_dialogs(dump_ui())
     root = shot("home-scroll")
 
     first_poster_tap(root)
