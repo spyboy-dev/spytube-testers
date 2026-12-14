@@ -278,6 +278,10 @@ def main():
     ensure_app()
     root = shot("pre-tabs")
     for tab in ("Movies", "Live TV", "Offline", "Home"):
+        # A crash on one tab must not blind the rest: relaunch first.
+        # Run 49392623209 native-crashed on Movies and every later tab
+        # reported not found against the launcher.
+        ensure_app()
         # Exact content description only, after expanding the minimized
         # pill. Contains matching taps section headers like Top 10
         # Movies and the tab never switches (run 49383289479).
@@ -294,7 +298,10 @@ def main():
     full = adb("logcat", "-d", timeout=120).stdout
     with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
         fh.write(full)
-    crash = "FATAL EXCEPTION" in full
+    # Native crashes (SIGSEGV in RenderThread) carry no FATAL EXCEPTION;
+    # run 49392623209 reported crash=0 while all 17 personas died on
+    # tab switch. Count both.
+    crash = "FATAL EXCEPTION" in full or "Fatal signal" in full
     anr = "ANR in com.spytube.app" in full
     with open(os.path.join(OUT, "steps.json"), "w") as fh:
         json.dump({"persona": PERSONA, "crash_in_logcat": crash, "anr_in_logcat": anr, "steps": log}, fh, indent=2)
