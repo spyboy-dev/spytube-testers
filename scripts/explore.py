@@ -167,6 +167,24 @@ def swipe_down():
     time.sleep(1.2)
 
 
+
+def wait_app_ready():
+    """Poll dumps until the app (not launcher/splash) is foreground.
+
+    Run 49775977439: the two back presses after search exited the app
+    when the keyboard was already closed, ensure_app relaunched, and
+    the pre-tabs dump raced the launcher (texts: Gallery, Phone,
+    Camera). Every tab then failed 'not found after expand' on 12 of
+    16 personas while the pre-tabs PNG showed a healthy Home. Wait
+    for real app texts before trusting any dump."""
+    for _ in range(10):
+        root = dump_ui()
+        ts = texts(root)
+        if any(t.startswith("Top 10") for t in ts) or "Home" in ts:
+            return root
+        time.sleep(1.5)
+    return dump_ui()
+
 def expand_navbar(root):
     """Icon-only tab bar minimizes on scroll and minimized tabs clear
     their semantics, so tab content descriptions vanish from the dump.
@@ -424,6 +442,7 @@ def main():
         adb("shell", "input", "keyevent", "4")
 
     ensure_app()
+    wait_app_ready()
     root = shot("pre-tabs")
     for tab in ("Movies", "Live TV", "Offline", "Home"):
         # Exact content description only, after expanding the minimized
@@ -437,7 +456,15 @@ def main():
                 time.sleep(8)
                 root = shot("tab-live-tv-loaded")
         else:
-            log.append({"note": f"tab {tab} not found after expand"})
+            root = expand_navbar(wait_app_ready())
+            if tap_text(root, tab):
+                time.sleep(3)
+                root = shot("tab-" + tab.lower().replace(" ", "-"))
+                if tab == "Live TV":
+                    time.sleep(8)
+                    root = shot("tab-live-tv-loaded")
+            else:
+                log.append({"note": f"tab {tab} not found after expand"})
 
     full = adb("logcat", "-d", timeout=120).stdout
     with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
