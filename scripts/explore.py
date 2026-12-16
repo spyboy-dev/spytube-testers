@@ -150,6 +150,12 @@ def swipe_up():
     time.sleep(1.2)
 
 
+def swipe_down():
+    w, h = screen_size()
+    adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.3)), str(w // 2), str(int(h * 0.75)), "300")
+    time.sleep(1.2)
+
+
 def expand_navbar(root):
     """Icon-only tab bar minimizes on scroll and minimized tabs clear
     their semantics, so tab content descriptions vanish from the dump.
@@ -257,6 +263,14 @@ def main():
     swipe_up()
     root = shot("detail-scroll")
 
+    # Scroll back to the top before tapping Play: on the scrolled
+    # detail dump the hero Play pill node still exists off-screen
+    # (negative bounds), so contains matching tapped empty space and
+    # PlayerActivity never foregrounded in any persona (tester run
+    # 49744708518, 18 of 18). At the top the pill is on-screen.
+    for _ in range(3):
+        swipe_down()
+    root = dump_ui()
     played = tap_text(root, "Play", contains=True)
     if played:
         # Poll for PlayerActivity instead of sleeping a fixed 20s: stream
