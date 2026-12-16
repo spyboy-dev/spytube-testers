@@ -7,6 +7,7 @@ Usage: explore.py <outdir> <persona-name>
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -28,13 +29,34 @@ def adb(*args, timeout=60):
     return sh("adb", *args, timeout=timeout)
 
 
-def foreground_pkg():
+def foreground():
+    """Return (package, activity) of the focused window, ('', '') if unknown.
+
+    The old regexes expected `mCurrentFocus=Window{... pkg/activity}` on one
+    line and matched nothing on current dumpsys output, so fg was '' in
+    every steps.json and ensure_app could not tell Detail from Player."""
     out = adb("shell", "dumpsys", "window", "windows").stdout
-    m = re.search(r"mCurrentFocus=Window\{[^}]*\s(\S+)/", out)
-    if m:
-        return m.group(1)
-    m = re.search(r"mFocusedApp=ActivityRecord\{[^}]*\s(\S+)/", out)
-    return m.group(1) if m else ""
+    for line in out.splitlines():
+        if "mCurrentFocus" in line or "mFocusedApp" in line:
+            m = re.search(r"([\w.]+)/([A-Za-z0-9_.]+)", line)
+            if m:
+                return m.group(1), m.group(2)
+    return "", ""
+
+
+def foreground_pkg():
+    return foreground()[0]
+
+
+def png_size(path):
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(24)
+        if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
+            return struct.unpack(">II", data[16:24])
+    except Exception:
+        pass
+    return screen_size()
 
 
 def ensure_app():
@@ -47,8 +69,15 @@ def shot(name):
     global step_no
     step_no += 1
     path = os.path.join(OUT, f"{step_no:02d}-{name}.png")
-    with open(path, "wb") as fh:
-        fh.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout)
+    for _ in range(2):
+        with open(path, "wb") as fh:
+            fh.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout)
+        # A near-black frame means the capture raced an activity transition
+        # (dark persona home shot in run 49737614208 was a 15KB black PNG).
+        # Wait and retake once instead of filing a blank step.
+        if os.path.getsize(path) >= 20000:
+            break
+        time.sleep(2)
     dump = dump_ui()
     log.append({"step": step_no, "name": name, "shot": os.path.basename(path),
                 "fg": foreground_pkg(), "texts": texts(dump)[:40]})
@@ -140,7 +169,10 @@ def expand_navbar(root):
             if not m:
                 continue
             x1, y1, x2, y2 = map(int, m.groups())
-            if x1 < w * 0.2 and y1 > h * 0.75 and (x2 - x1) < w * 0.3 and (y2 - y1) < h * 0.1:
+            # Minimized pill sits centered (run 49737614208 home-scroll);
+            # the old x1 < 0.2w condition only matched a left-edge node.
+            centered_pill = w * 0.3 < x1 and x2 < w * 0.7
+            if (x1 < w * 0.2 or centered_pill) and y1 > h * 0.75 and (x2 - x1) < w * 0.35 and (y2 - y1) < h * 0.1:
                 tap((x1 + x2) // 2, (y1 + y2) // 2)
                 time.sleep(1.5)
                 root = dump_ui()
@@ -148,22 +180,37 @@ def expand_navbar(root):
                     return root
                 break
     for _ in range(3):
-        adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.35)),
-            str(w // 2), str(int(h * 0.8)), "300")
+        # Finger-down swipe starting mid-screen: starting near the top
+        # edge opened the system shade instead (dark persona, run
+        # 49737614208 pre-tabs shot was the notification shade).
+        adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.5)),
+            str(w // 2), str(int(h * 0.85)), "300")
         time.sleep(1.2)
         root = dump_ui()
+        if any(t in texts(root) for t in ("Flashlight", "Bluetooth")):
+            adb("shell", "input", "keyevent", "4")
+            time.sleep(1.5)
+            root = dump_ui()
         if find(root, "Movies") or find(root, "Offline"):
             break
     return root
 
 
-def dismiss_dialogs(root):
+def dismiss_dialogs(root, system_only=False):
     # Loop: a system ANR dialog ("Wait") can sit over the app welcome
     # sheet ("Start Watching"), so one tap is not enough. Run
     # 49276483691 lost home-scroll/detail/context-menu shots to that.
+    # system_only=True is mandatory inside the player: its back buttons
+    # carry content-desc "Close" (PlayerActivity.kt), and the generic
+    # label list tapped it, finishing the player before every player
+    # screenshot in runs 49725136146, 49731160191 and 49737614208 (all
+    # byte-identical to detail-scroll). There, only the system immersive
+    # confirmation ("GOT IT") and ANR ("Wait") may be tapped.
+    labels = ("GOT IT", "Wait") if system_only else (
+        "Wait", "Start Watching", "GOT IT", "Got it", "OK", "Later", "Skip", "Close", "Dismiss")
     for _ in range(6):
         tapped = False
-        for label in ("Wait", "Start Watching", "GOT IT", "Got it", "OK", "Later", "Skip", "Close", "Dismiss"):
+        for label in labels:
             if tap_text(root, label, contains=(label == "Start Watching")):
                 time.sleep(1.5)
                 root = dump_ui()
@@ -212,23 +259,51 @@ def main():
 
     played = tap_text(root, "Play", contains=True)
     if played:
-        time.sleep(20)
-        # Entering fullscreen raises the system "Viewing full screen"
-        # dialog (GOT IT). Every run since 49609905278 lost the clean
-        # player-controls shot to it because this flow never called
-        # dismiss_dialogs, unlike launch and home.
-        dismiss_dialogs(dump_ui())
-        root = shot("player")
-        w, h = screen_size()
-        tap(w // 2, h // 2)
-        dismiss_dialogs(dump_ui())
-        root = shot("player-controls")
-        if tap_text(root, "Next", contains=True):
-            time.sleep(10)
-            root = shot("next-episode")
-        adb("shell", "input", "keyevent", "4")
-        time.sleep(2)
-        root = shot("back-from-player")
+        # Poll for PlayerActivity instead of sleeping a fixed 20s: stream
+        # extraction takes 15-45s+ on the emulator (3 attempts, ~15s
+        # timeout each; run 49737614208 logcat shows attempts at +1s/+16s),
+        # and the old flow's generic dismiss tapped the player's "Close"
+        # back button, finishing it before the shot. Screenshot the
+        # extracting state as soon as the player is foreground, then wait
+        # for controls (Next/Speed) up to 70s more. Entering fullscreen
+        # raises the system "Viewing full screen" dialog (GOT IT), so
+        # system_only dismiss runs, never the generic label list.
+        root = None
+        for _ in range(15):
+            time.sleep(5)
+            pkg, act = foreground()
+            if act == "PlayerActivity":
+                root = dismiss_dialogs(dump_ui(), system_only=True)
+                break
+            if act == "DetailActivity":
+                log.append({"note": "player finished before foreground detected"})
+                break
+        if root is not None:
+            root = shot("player")
+            for _ in range(14):
+                time.sleep(5)
+                r = dump_ui()
+                t = texts(r)
+                root = r
+                if any(x in t for x in ("Next", "Next Episode")) or find(r, "Speed", contains=True):
+                    break
+                if foreground()[1] != "PlayerActivity":
+                    log.append({"note": "player left foreground while waiting for controls"})
+                    break
+            # Center tap must use the captured frame's orientation: the
+            # player is landscape, wm size reports portrait.
+            pw, ph = png_size(os.path.join(OUT, f"{step_no:02d}-player.png"))
+            tap(pw // 2, ph // 2)
+            time.sleep(1.5)
+            root = shot("player-controls")
+            if tap_text(root, "Next", contains=True):
+                time.sleep(10)
+                root = shot("next-episode")
+            adb("shell", "input", "keyevent", "4")
+            time.sleep(2)
+            root = shot("back-from-player")
+        else:
+            log.append({"note": "PlayerActivity never foregrounded after Play tap"})
     else:
         log.append({"note": "Play button not found on detail"})
 
@@ -248,11 +323,16 @@ def main():
         time.sleep(2)
     root = shot("pre-context-menu")
     w, h = screen_size()
-    # Long-press the center of a real poster card from the UI dump.
-    # Fixed fractions landed in the gap between posters (w//3, 0.72h),
-    # so the context menu never opened and the shot matched pre-menu.
+    # Long-press a real poster card from the UI dump. Prefer the Top 10
+    # "Number 1:" card (its combinedClickable owns the long-press menu);
+    # fixed fractions landed in gaps, and the old first-match swipe-900
+    # registered as a click and navigated to detail in runs 49731160191
+    # and 49737614208 (poster-context-menu shot was a detail page).
+    # draganddrop holds the press properly; verify the menu by its
+    # "Details" row, back out and retry once if the press clicked through.
     target = None
     if root is not None:
+        fallback = None
         for node in root.iter("node"):
             if node.get("clickable") != "true":
                 continue
@@ -260,12 +340,38 @@ def main():
             if not m:
                 continue
             x1, y1, x2, y2 = map(int, m.groups())
-            if (x2 - x1) > w * 0.2 and (y2 - y1) > h * 0.08 and h * 0.15 < y1 and y2 < h * 0.88:
-                target = ((x1 + x2) // 2, (y1 + y2) // 2)
+            if not ((x2 - x1) > w * 0.2 and (y2 - y1) > h * 0.08 and h * 0.15 < y1 and y2 < h * 0.88):
+                continue
+            center = ((x1 + x2) // 2, (y1 + y2) // 2)
+            desc = (node.get("text") or "") + " " + (node.get("content-desc") or "")
+            if "Number 1:" in desc:
+                target = center
                 break
+            if fallback is None:
+                fallback = center
+        target = target or fallback
     tx, ty = target or (w // 6, int(h * 0.5))
-    adb("shell", "input", "swipe", str(tx), str(ty), str(tx), str(ty), "900")
-    time.sleep(2)
+    menu_open = False
+    for attempt in range(2):
+        if attempt == 0:
+            adb("shell", "input", "draganddrop", str(tx), str(ty), str(tx), str(ty), "1500")
+        else:
+            adb("shell", "input", "swipe", str(tx), str(ty), str(tx), str(ty), "1500")
+        time.sleep(2)
+        r = dump_ui()
+        if find(r, "Details"):
+            menu_open = True
+            root = r
+            break
+        if foreground()[1] == "DetailActivity":
+            # Press registered as a click; return home and retry.
+            adb("shell", "input", "keyevent", "4")
+            time.sleep(2)
+            root = dump_ui()
+        else:
+            root = r
+    if not menu_open:
+        log.append({"note": "poster context menu not opened after long-press retries"})
     root = shot("poster-context-menu")
     adb("shell", "input", "keyevent", "4")
     time.sleep(1)
