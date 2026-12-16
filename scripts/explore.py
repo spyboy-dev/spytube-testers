@@ -30,11 +30,22 @@ def adb(*args, timeout=60):
 
 
 def foreground():
-    """Return (package, activity) of the focused window, ('', '') if unknown.
+    """Return (package, activity) of the resumed activity, ('', '') if unknown.
 
-    The old regexes expected `mCurrentFocus=Window{... pkg/activity}` on one
-    line and matched nothing on current dumpsys output, so fg was '' in
-    every steps.json and ensure_app could not tell Detail from Player."""
+    Run 49751867111: fg was '' in every steps.json and the player poll
+    timed out in 17 of 17 personas even though the Play tap landed
+    (detail dumps show it). The window-dumpsys same-line regex matches
+    nothing on current output. `dumpsys activity activities` carries
+    `topResumedActivity=ActivityRecord{... com.spytube.app/...}` and
+    `ResumedActivity:` lines; parse those first, window focus second."""
+    out = adb("shell", "dumpsys", "activity", "activities").stdout
+    for key in ("topResumedActivity", "ResumedActivity"):
+        for line in out.splitlines():
+            if key in line:
+                m = re.search(r"([\w.]+)/([\w.]+)", line)
+                if m:
+                    return m.group(1), m.group(2).split(".")[-1] \
+                        if "/" in m.group(0) else m.group(2)
     out = adb("shell", "dumpsys", "window", "windows").stdout
     for line in out.splitlines():
         if "mCurrentFocus" in line or "mFocusedApp" in line:
@@ -292,6 +303,16 @@ def main():
             if act == "DetailActivity":
                 log.append({"note": "player finished before foreground detected"})
                 break
+            if not act:
+                # Foreground parse can still miss on some API levels
+                # (rule 207): player-only hierarchy texts are foreground
+                # evidence on their own.
+                r = dump_ui()
+                t = texts(r)
+                if any(x in t for x in ("Next Episode", "Speed")) or \
+                        ("Close" in t and "Play" not in t):
+                    root = dismiss_dialogs(r, system_only=True)
+                    break
         if root is not None:
             root = shot("player")
             for _ in range(14):
@@ -301,7 +322,8 @@ def main():
                 root = r
                 if any(x in t for x in ("Next", "Next Episode")) or find(r, "Speed", contains=True):
                     break
-                if foreground()[1] != "PlayerActivity":
+                act2 = foreground()[1]
+                if act2 and act2 != "PlayerActivity":
                     log.append({"note": "player left foreground while waiting for controls"})
                     break
             # Center tap must use the captured frame's orientation: the
