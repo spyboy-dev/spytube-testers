@@ -29,11 +29,11 @@ jobs:
           key: gradle-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties') }}
           restore-keys: gradle-
       - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleFullDebug assembleFdroidDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: spytube-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/full/debug/app-full-debug.apk
 
   test:
     needs: build
@@ -88,7 +88,7 @@ jobs:
             adb shell cmd uimode night ${{ matrix.dark }} || true
             adb shell settings put system accelerometer_rotation 0 || true
             adb shell settings put system user_rotation ${{ matrix.rotation }} || true
-            adb install -r app-debug.apk
+            adb install -r app-full-debug.apk
             adb shell cmd locale set-app-locales com.spytube.app --user 0 --locales ${{ matrix.locale }} || true
             python3 scripts/explore.py results/${{ matrix.persona }} ${{ matrix.persona }}
       - uses: actions/upload-artifact@v4
