@@ -505,6 +505,27 @@ def main():
         time.sleep(2)
     root = shot("pre-context-menu")
     w, h = screen_size()
+    # Scroll until a rail poster ("Number N:") is in the dump. At hero
+    # position the first large clickable is the pager, which owns no
+    # long-press menu; 11 of 15 personas failed that way in run
+    # 50025550440 while the app menu itself works (zh proof).
+    ctx_target = None
+    for _scroll in range(4):
+        if root is not None:
+            for node in root.iter("node"):
+                desc = (node.get("text") or "") + " " + (node.get("content-desc") or "")
+                if "Number 1:" in desc or "Number 2:" in desc:
+                    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+                    if m:
+                        x1, y1, x2, y2 = map(int, m.groups())
+                        if y2 < h * 0.88:
+                            ctx_target = ((x1 + x2) // 2, (y1 + y2) // 2)
+                    break
+        if ctx_target:
+            break
+        adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.65)), str(w // 2), str(int(h * 0.35)), "400")
+        time.sleep(1)
+        root = dump_ui()
     # Long-press a real poster card from the UI dump. Prefer the Top 10
     # "Number 1:" card (its combinedClickable owns the long-press menu);
     # fixed fractions landed in gaps, and the old first-match swipe-900
@@ -512,8 +533,8 @@ def main():
     # and 49737614208 (poster-context-menu shot was a detail page).
     # draganddrop holds the press properly; verify the menu by its
     # "Details" row, back out and retry once if the press clicked through.
-    target = None
-    if root is not None:
+    target = ctx_target
+    if target is None and root is not None:
         fallback = None
         for node in root.iter("node"):
             if node.get("clickable") != "true":
