@@ -347,7 +347,10 @@ def main():
     first_poster_tap(root)
     time.sleep(4)
     root = shot("detail")
-    # Trailer center inline toggle (rule 257): pause then play.
+    # Trailer center inline toggle (rule 257): center auto-fades,
+    # hero tap reveals it, then pause/play.
+    w0, h0 = screen_size()
+    tap(w0 // 2, int(h0 * 0.22)); time.sleep(1); root = dump_ui()
     root = tap_and_shot(root, "detail-trailer-pause", "Pause trailer", "Play trailer", wait=2)
     root = tap_and_shot(root, "detail-trailer-play", "Play trailer", "Pause trailer", wait=2)
     swipe_up()
