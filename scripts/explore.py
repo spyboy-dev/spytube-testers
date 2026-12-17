@@ -76,6 +76,30 @@ def ensure_app():
         time.sleep(4)
 
 
+def wait_for_app():
+    """Poll dumps until our package is foreground with app-only texts.
+
+    Rule 213 recorded this poll but the driver still launched once and
+    shot the launcher (run 49848044042 pixel6-a31 pre-tabs fg=launcher,
+    all four tabs logged missing). The launcher also carries a Home
+    icon label, so Home alone is not evidence: require our package
+    plus a Top 10 header or the welcome copy. Relaunch once inside
+    the poll when the launcher still owns the screen."""
+    root = None
+    relaunched = False
+    for _ in range(12):
+        root = dump_ui()
+        t = texts(root)
+        if foreground_pkg() == PKG and any(
+                x in t for x in ("Top 10", "Welcome to SPYTube")):
+            return root
+        if not relaunched:
+            relaunched = True
+            ensure_app()
+        time.sleep(2)
+    return root
+
+
 def shot(name):
     global step_no
     step_no += 1
@@ -149,6 +173,37 @@ def tap_text(root, *needles, contains=False):
     return False
 
 
+def tap_play_pill(root):
+    """Tap the hero Play pill, never the trailer circle (rule 238).
+
+    Detail dumps list 'Play trailer' (center trailer circle) before
+    the Play pill, so contains-matching 'Play' opened TrailerActivity
+    in every persona (run 49946208182 logcat) and the player stayed
+    unverified. Match the pill by its text field, exclude any node
+    mentioning trailer, prefer text ending in Play."""
+    if root is None:
+        return False
+    best = None
+    for node in root.iter("node"):
+        t = (node.get("text") or "").strip()
+        d = (node.get("content-desc") or "").strip()
+        if "trailer" in (t + " " + d).lower():
+            continue
+        if "play" in t.lower():
+            c = bounds_center(node.get("bounds"))
+            if not c:
+                continue
+            if t.lower().endswith("play"):
+                tap(*c)
+                return True
+            if best is None:
+                best = c
+    if best:
+        tap(*best)
+        return True
+    return False
+
+
 def screen_size():
     out = adb("shell", "wm", "size").stdout
     m = re.search(r"(\d+)x(\d+)", out)
@@ -166,24 +221,6 @@ def swipe_down():
     adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.3)), str(w // 2), str(int(h * 0.75)), "300")
     time.sleep(1.2)
 
-
-
-def wait_app_ready():
-    """Poll dumps until the app (not launcher/splash) is foreground.
-
-    Run 49775977439: the two back presses after search exited the app
-    when the keyboard was already closed, ensure_app relaunched, and
-    the pre-tabs dump raced the launcher (texts: Gallery, Phone,
-    Camera). Every tab then failed 'not found after expand' on 12 of
-    16 personas while the pre-tabs PNG showed a healthy Home. Wait
-    for real app texts before trusting any dump."""
-    for _ in range(10):
-        root = dump_ui()
-        ts = texts(root)
-        if any(t.startswith("Top 10") for t in ts) or "Home" in ts:
-            return root
-        time.sleep(1.5)
-    return dump_ui()
 
 def expand_navbar(root):
     """Icon-only tab bar minimizes on scroll and minimized tabs clear
@@ -300,7 +337,15 @@ def main():
     for _ in range(3):
         swipe_down()
     root = dump_ui()
-    played = tap_text(root, "Play", contains=True)
+    played = tap_play_pill(root)
+    if played:
+        # Rule 238 guard: if the trailer still opened, back out and
+        # tap the pill once more before polling for the player.
+        time.sleep(3)
+        if foreground()[1] == "TrailerActivity":
+            adb("shell", "input", "keyevent", "4")
+            time.sleep(2)
+            played = tap_play_pill(dump_ui())
     if played:
         # Poll for PlayerActivity instead of sleeping a fixed 20s: stream
         # extraction takes 15-45s+ on the emulator (3 attempts, ~15s
@@ -437,34 +482,39 @@ def main():
         adb("shell", "input", "text", "avengers")
         time.sleep(4)
         root = shot("search-results")
+        # One back closes the keyboard; a second back exits the app
+        # when search already closed. Back again only if the dump
+        # still shows the search screen (rule 223).
         adb("shell", "input", "keyevent", "4")
         time.sleep(1)
-        adb("shell", "input", "keyevent", "4")
+        r = dump_ui()
+        if any("Search movies" in x for x in texts(r)):
+            adb("shell", "input", "keyevent", "4")
+            time.sleep(1)
 
-    ensure_app()
-    wait_app_ready()
+    wait_for_app()
     root = shot("pre-tabs")
     for tab in ("Movies", "Live TV", "Offline", "Home"):
         # Exact content description only, after expanding the minimized
         # pill. Contains matching taps section headers like Top 10
         # Movies and the tab never switches (run 49383289479).
         root = expand_navbar(root)
-        if tap_text(root, tab):
+        tapped = tap_text(root, tab)
+        if not tapped:
+            # Retry once after re-polling for the app before logging
+            # the tab missing (rule 213): a dump raced during relaunch
+            # is a driver race, never an app defect.
+            root = wait_for_app() or root
+            root = expand_navbar(root)
+            tapped = tap_text(root, tab)
+        if tapped:
             time.sleep(3)
             root = shot("tab-" + tab.lower().replace(" ", "-"))
             if tab == "Live TV":
                 time.sleep(8)
                 root = shot("tab-live-tv-loaded")
         else:
-            root = expand_navbar(wait_app_ready())
-            if tap_text(root, tab):
-                time.sleep(3)
-                root = shot("tab-" + tab.lower().replace(" ", "-"))
-                if tab == "Live TV":
-                    time.sleep(8)
-                    root = shot("tab-live-tv-loaded")
-            else:
-                log.append({"note": f"tab {tab} not found after expand"})
+            log.append({"note": f"tab {tab} not found after expand"})
 
     full = adb("logcat", "-d", timeout=120).stdout
     with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
