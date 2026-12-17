@@ -311,10 +311,31 @@ def first_poster_tap(root):
     tap(*(best or (int(w * 0.25), int(h * 0.4))))
 
 
+def unreachable(name, reason):
+    log.append({"note": f"unreachable {name}: {reason}"})
+    print(f"unreachable {name}: {reason}")
+
+
+def tap_and_shot(root, name, *needles, contains=False, wait=2):
+    if tap_text(root, *needles, contains=contains):
+        time.sleep(wait)
+        return shot(name)
+    unreachable(name, f"no node matching {needles} in texts {texts(root)[:20]}")
+    return root
+
+
 def main():
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
     time.sleep(8)
     root = shot("launch")
+    if any("Welcome" in x or "Start Watching" in x for x in texts(root)):
+        root = shot("welcome")
+    else:
+        unreachable("welcome", "welcome sheet not shown on launch")
+    if any("Update" in x for x in texts(root)):
+        root = shot("update-dialog")
+    else:
+        unreachable("update-dialog", "no update dialog on launch")
     root = dismiss_dialogs(root)
     root = shot("home")
 
@@ -326,8 +347,47 @@ def main():
     first_poster_tap(root)
     time.sleep(4)
     root = shot("detail")
+    # Trailer center inline toggle (rule 257): pause then play.
+    root = tap_and_shot(root, "detail-trailer-pause", "Pause trailer", "Play trailer", wait=2)
+    root = tap_and_shot(root, "detail-trailer-play", "Play trailer", "Pause trailer", wait=2)
     swipe_up()
     root = shot("detail-scroll")
+    # Season dropdown menu (rule 259), genre chips, download dialog.
+    root = tap_and_shot(root, "season-dropdown-open", "S1", "Season 1", wait=2)
+    if find(root, "Seasons"):
+        if not tap_text(root, "S2", "Season 2"):
+            adb("shell", "input", "keyevent", "4"); time.sleep(1)
+        root = shot("season-dropdown-selected")
+    swipe_down()
+    root = dump_ui()
+    genre = None
+    for g in ("Action", "Drama", "Comedy", "Science Fiction", "Thriller", "Animation"):
+        if find(root, g):
+            genre = g; break
+    if genre:
+        root = tap_and_shot(root, "detail-genre", genre, wait=1)
+    else:
+        unreachable("detail-genre", "no genre chip node on detail")
+    if tap_text(root, "Download"):
+        time.sleep(1)
+        root = shot("searching-downloads-dialog")
+        # Quality picker may replace dialog after search.
+        for _ in range(6):
+            time.sleep(3)
+            r = dump_ui()
+            if any("Quality" in x or "1080" in x or "720" in x for x in texts(r)):
+                root = shot("download-quality-sheet")
+                break
+            if not any("Searching Downloads" in x for x in texts(r)):
+                break
+        else:
+            unreachable("download-quality-sheet", "picker did not appear after searching")
+        if tap_text(dump_ui(), "Cancel"):
+            time.sleep(1)
+        else:
+            adb("shell", "input", "keyevent", "4"); time.sleep(1)
+    else:
+        unreachable("searching-downloads-dialog", "no Download node on detail")
 
     # Scroll back to the top before tapping Play: on the scrolled
     # detail dump the hero Play pill node still exists off-screen
@@ -395,6 +455,26 @@ def main():
             tap(pw // 2, ph // 2)
             time.sleep(1.5)
             root = shot("player-controls")
+            for menu_name, needles in (
+                    ("player-speed-menu", ("Speed",)),
+                    ("player-quality-menu", ("Quality", "Auto", "1080", "720")),
+                    ("player-audio-subtitles-menu", ("Audio",)),
+                    ("player-episodes-menu", ("Episodes",))):
+                r = dump_ui()
+                # Controls auto-hide; center tap reveals.
+                if not find(r, needles[0], contains=True):
+                    tap(pw // 2, ph // 2); time.sleep(1); r = dump_ui()
+                opened = False
+                for n in needles:
+                    if tap_text(r, n, contains=True):
+                        opened = True; break
+                if opened:
+                    time.sleep(2)
+                    root = shot(menu_name)
+                    adb("shell", "input", "keyevent", "4"); time.sleep(1)
+                else:
+                    unreachable(menu_name, f"no bottom action {needles} in {texts(r)[:20]}")
+            root = dump_ui()
             if tap_text(root, "Next", contains=True):
                 time.sleep(10)
                 root = shot("next-episode")
@@ -493,6 +573,18 @@ def main():
             time.sleep(1)
 
     wait_for_app()
+    root = expand_navbar(dump_ui())
+    if tap_text(root, "Home"):
+        time.sleep(2); root = dump_ui()
+    root = tap_and_shot(root, "see-all", "See All", contains=True, wait=3)
+    if foreground()[1] == "SeeAllActivity":
+        adb("shell", "input", "keyevent", "4"); time.sleep(1)
+    root = dump_ui()
+    if find(root, "My List", contains=True):
+        root = tap_and_shot(root, "my-list", "My List", contains=True, wait=2)
+        adb("shell", "input", "keyevent", "4"); time.sleep(1)
+    else:
+        unreachable("my-list", "no My List node on home; check Offline tab shot")
     root = shot("pre-tabs")
     for tab in ("Movies", "Live TV", "Offline", "Home"):
         # Exact content description only, after expanding the minimized
