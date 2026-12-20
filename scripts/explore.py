@@ -581,6 +581,18 @@ def main():
             tap(pw // 2, ph // 2)
             time.sleep(1.5)
             root = shot("player-controls")
+            # Cast chooser: tap the route button (content-desc
+            # contains "Cast"), capture picker or permission ask.
+            r = dump_ui()
+            if not find(r, "Cast", contains=True):
+                tap(pw // 2, ph // 2); time.sleep(1); r = dump_ui()
+            if tap_text(r, "Cast", contains=True):
+                time.sleep(3)
+                root = shot("player-cast-chooser")
+                adb("shell", "input", "keyevent", "4"); time.sleep(1)
+            else:
+                unreachable("player-cast-chooser",
+                            f"no Cast button in {texts(r)[:20]}")
             for menu_name, needles in (
                     ("player-speed-menu", ("Speed",)),
                     ("player-quality-menu", ("Quality", "Auto", "1080", "720")),
