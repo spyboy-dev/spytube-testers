@@ -15,6 +15,7 @@ import xml.etree.ElementTree as ET
 
 OUT = sys.argv[1]
 PERSONA = sys.argv[2]
+DOWNLOAD_ONLY = len(sys.argv) > 3 and sys.argv[3] == "download-only"
 PKG = "com.spytube.app"
 os.makedirs(OUT, exist_ok=True)
 log = []
@@ -324,6 +325,144 @@ def tap_and_shot(root, name, *needles, contains=False, wait=2):
     return root
 
 
+def download_nodes(root):
+    """Centers of every node labelled Download, top to bottom.
+
+    On a series detail the first is the hero button, which only shows
+    a toast telling the user to download individual episodes (run
+    50579522126: every phone persona shot that toast and never saw
+    the sheet). Episode rows carry their own Download nodes lower
+    down; those open the real search and quality sheet."""
+    nodes = []
+    if root is not None:
+        for node in root.iter("node"):
+            t = (node.get("text") or "").strip()
+            d = (node.get("content-desc") or "").strip()
+            if t == "Download" or d == "Download" or d.startswith("Download "):
+                c = bounds_center(node.get("bounds"))
+                if c:
+                    nodes.append(c)
+    return sorted(nodes, key=lambda c: c[1])
+
+
+def wait_download_sheet():
+    """Poll for the quality sheet after a Download tap.
+
+    Source search across providers takes well over the old 18s poll.
+    Returns True when the sheet was shot. The sheet is dragged up to
+    full height first so several ungrouped rows and the provider tag
+    are visible in one frame, then scrolled once for a second shot."""
+    searching_shot = False
+    for _ in range(30):
+        time.sleep(4)
+        r = dump_ui()
+        t = texts(r)
+        if any("Select Quality" in x for x in t):
+            w, h = screen_size()
+            adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.82)),
+                str(w // 2), str(int(h * 0.30)), "400")
+            time.sleep(2)
+            shot("download-quality-sheet")
+            adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.80)),
+                str(w // 2), str(int(h * 0.45)), "400")
+            time.sleep(2)
+            shot("download-quality-sheet-scroll")
+            adb("shell", "input", "keyevent", "4")
+            time.sleep(1)
+            return True
+        if any("No Downloads Found" in x for x in t):
+            shot("download-no-links")
+            if not tap_text(dump_ui(), "OK"):
+                adb("shell", "input", "keyevent", "4")
+            time.sleep(1)
+            return False
+        if any("Searching Downloads" in x for x in t):
+            if not searching_shot:
+                searching_shot = True
+                shot("searching-downloads-dialog")
+            continue
+        if not searching_shot:
+            # No searching dialog at all: the tap hit the series hero
+            # toast or missed. Caller falls back.
+            return False
+    unreachable("download-quality-sheet", "picker did not appear after searching")
+    if tap_text(dump_ui(), "Cancel"):
+        time.sleep(1)
+    return False
+
+
+def download_sheet_step(root):
+    """Open the download quality sheet from the current detail page.
+
+    Series: tap an episode Download node, never the hero toast.
+    Movie: tap the hero Download. If that title returns no links
+    (unreleased titles return nothing by design), fall back to a
+    searched released movie with known sources."""
+    t = texts(root)
+    nodes = download_nodes(root)
+    if not nodes:
+        unreachable("searching-downloads-dialog", "no Download node on detail")
+        return root
+    is_series = "Episodes" in t or "SERIES" in t
+    target = nodes[-1] if is_series and len(nodes) > 1 else nodes[0]
+    log.append({"note": f"download tap series={is_series} nodes={nodes} target={target}"})
+    tap(*target)
+    if wait_download_sheet():
+        return dump_ui()
+    # Fallback: search a released movie and download from its detail.
+    log.append({"note": "download fallback: searching Deadpool"})
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(2)
+    root = expand_navbar(dump_ui())
+    if not tap_text(root, "Search"):
+        unreachable("download-fallback", "no Search tab")
+        return dump_ui()
+    time.sleep(2)
+    root = dump_ui()
+    if not tap_text(root, "Search movies", contains=True):
+        w, h = screen_size()
+        tap(w // 2, int(h * 0.12))
+    time.sleep(1)
+    adb("shell", "input", "text", "Deadpool")
+    time.sleep(5)
+    root = shot("download-fallback-results")
+    # Tap the first result card mentioning Deadpool below the field.
+    w, h = screen_size()
+    tapped = False
+    if root is not None:
+        for node in root.iter("node"):
+            desc = (node.get("text") or "") + " " + (node.get("content-desc") or "")
+            if "Deadpool" in desc:
+                c = bounds_center(node.get("bounds"))
+                if c and c[1] > h * 0.15:
+                    tap(*c)
+                    tapped = True
+                    break
+    if not tapped:
+        unreachable("download-fallback", "no Deadpool result node")
+        return dump_ui()
+    time.sleep(4)
+    root = shot("download-fallback-detail")
+    nodes = download_nodes(root)
+    if not nodes:
+        unreachable("download-fallback", "no Download node on fallback detail")
+        return root
+    tap(*nodes[0])
+    wait_download_sheet()
+    return dump_ui()
+
+
+def finish():
+    full = adb("logcat", "-d", timeout=120).stdout
+    with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
+        fh.write(full)
+    crash = "FATAL EXCEPTION" in full
+    anr = "ANR in com.spytube.app" in full
+    with open(os.path.join(OUT, "steps.json"), "w") as fh:
+        json.dump({"persona": PERSONA, "crash_in_logcat": crash, "anr_in_logcat": anr, "steps": log}, fh, indent=2)
+    print(f"persona {PERSONA}: {step_no} steps, crash={crash}, anr={anr}")
+
+
 def main():
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
     time.sleep(8)
@@ -371,26 +510,10 @@ def main():
         root = tap_and_shot(root, "detail-genre", genre, wait=1)
     else:
         unreachable("detail-genre", "no genre chip node on detail")
-    if tap_text(root, "Download"):
-        time.sleep(1)
-        root = shot("searching-downloads-dialog")
-        # Quality picker may replace dialog after search.
-        for _ in range(6):
-            time.sleep(3)
-            r = dump_ui()
-            if any("Quality" in x or "1080" in x or "720" in x for x in texts(r)):
-                root = shot("download-quality-sheet")
-                break
-            if not any("Searching Downloads" in x for x in texts(r)):
-                break
-        else:
-            unreachable("download-quality-sheet", "picker did not appear after searching")
-        if tap_text(dump_ui(), "Cancel"):
-            time.sleep(1)
-        else:
-            adb("shell", "input", "keyevent", "4"); time.sleep(1)
-    else:
-        unreachable("searching-downloads-dialog", "no Download node on detail")
+    root = download_sheet_step(root)
+    if DOWNLOAD_ONLY:
+        finish()
+        return
 
     # Scroll back to the top before tapping Play: on the scrolled
     # detail dump the hero Play pill node still exists off-screen
@@ -632,14 +755,7 @@ def main():
         else:
             log.append({"note": f"tab {tab} not found after expand"})
 
-    full = adb("logcat", "-d", timeout=120).stdout
-    with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
-        fh.write(full)
-    crash = "FATAL EXCEPTION" in full
-    anr = "ANR in com.spytube.app" in full
-    with open(os.path.join(OUT, "steps.json"), "w") as fh:
-        json.dump({"persona": PERSONA, "crash_in_logcat": crash, "anr_in_logcat": anr, "steps": log}, fh, indent=2)
-    print(f"persona {PERSONA}: {step_no} steps, crash={crash}, anr={anr}")
+    finish()
 
 
 if __name__ == "__main__":
