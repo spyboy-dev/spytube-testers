@@ -126,11 +126,25 @@ def poll_nxsha(seconds, scroll=True):
 def main():
     adb("logcat", "-c")
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
-    time.sleep(10)
-    root = dismiss(dump())
+    root = None
+    for i in range(15):
+        time.sleep(3)
+        root = dismiss(dump())
+        t = texts(root)
+        print(f"launch poll {i}: act={foreground_activity()} texts={t[:15]}", flush=True)
+        if any(x in t for x in ("Top 10", "Welcome to SPYTube")) or find(root, "Search", exact=True):
+            break
+        if i == 6:
+            adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
     shot("home")
-    root = expand_navbar(root)
-    c = find(root, "Search", exact=True)
+    c = None
+    for attempt in range(4):
+        root = expand_navbar(dump())
+        c = find(root, "Search", exact=True) or find(root, "Search")
+        print(f"search tab attempt {attempt}: {c} texts={texts(root)[:20]}", flush=True)
+        if c:
+            break
+        time.sleep(3)
     if not c:
         verdict["notes"].append(f"no Search tab: {texts(root)[:25]}")
         return finish()
@@ -260,7 +274,12 @@ def dismiss_player(root):
     return root
 
 def finish():
-    full = adb("logcat", "-d", timeout=120).stdout
+    with open(os.path.join(OUT, "verdict.json"), "w") as fh:
+        json.dump(verdict, fh, indent=2)
+    try:
+        full = adb("logcat", "-d", "-t", "8000", timeout=60).stdout
+    except Exception as e:
+        full = f"logcat failed: {e}"
     with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
         fh.write(full)
     nx = [ln for ln in full.splitlines() if "NxSha" in ln]
