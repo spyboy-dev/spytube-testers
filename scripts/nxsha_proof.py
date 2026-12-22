@@ -131,7 +131,15 @@ def main():
         time.sleep(3)
         root = dismiss(dump())
         t = texts(root)
-        print(f"launch poll {i}: act={foreground_activity()} texts={t[:15]}", flush=True)
+        pid = adb("shell", "pidof", PKG).stdout.strip()
+        print(f"launch poll {i}: act={foreground_activity()} pid={pid} texts={t[:15]}", flush=True)
+        if i == 2:
+            win = adb("shell", "dumpsys", "window", "windows").stdout
+            focus = [ln.strip() for ln in win.splitlines() if "mCurrentFocus" in ln or "mFocusedApp" in ln]
+            print(f"window focus: {focus}", flush=True)
+            adb("shell", "screencap", "-p", "/sdcard/nx-home.png")
+            ls = adb("shell", "ls", "-l", "/sdcard/nx-home.png", "/sdcard/ui.xml").stdout
+            print(f"device files: {ls}", flush=True)
         if any(x in t for x in ("Top 10", "Welcome to SPYTube")) or find(root, "Search", exact=True):
             break
         if i == 6:
@@ -277,7 +285,8 @@ def finish():
     with open(os.path.join(OUT, "verdict.json"), "w") as fh:
         json.dump(verdict, fh, indent=2)
     try:
-        full = adb("logcat", "-d", "-t", "8000", timeout=60).stdout
+        adb("shell", "logcat -d -t 8000 > /sdcard/nx-logcat.txt", timeout=30)
+        full = adb("exec-out", "cat", "/sdcard/nx-logcat.txt", timeout=30).stdout
     except Exception as e:
         full = f"logcat failed: {e}"
     with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
