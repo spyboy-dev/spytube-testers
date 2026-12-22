@@ -124,6 +124,11 @@ def poll_nxsha(seconds, scroll=True):
     return False, seen
 
 def main():
+    for perm in ("android.permission.ACCESS_FINE_LOCATION",
+                 "android.permission.ACCESS_COARSE_LOCATION",
+                 "android.permission.POST_NOTIFICATIONS",
+                 "android.permission.NEARBY_WIFI_DEVICES"):
+        adb("shell", "pm", "grant", PKG, perm)
     print("devices:", adb("devices").stdout, flush=True)
     print("boot:", adb("shell", "getprop", "sys.boot_completed").stdout, flush=True)
     adb("logcat", "-c")
@@ -262,17 +267,17 @@ def main():
         tap((h // 2, w // 2), 1.5)
         root = dismiss_player(dump())
         q = None
-        for needle in ("Quality", "1080p", "720p", "Auto"):
-            q = find(root, needle)
-            if q:
-                break
-        if not q:
-            tap((h // 2, w // 2), 1.5)
-            root = dump()
-            for needle in ("Quality", "1080p", "720p", "Auto"):
+        for attempt in range(4):
+            root = dismiss_player(dump())
+            for needle in ("Quality", "1080p", "720p", "480p", "Auto", "1080", "720"):
                 q = find(root, needle)
                 if q:
                     break
+            print(f"quality attempt {attempt}: {q} texts={texts(root)[:30]}", flush=True)
+            if q:
+                break
+            tap((h // 2, int(w * 0.85)), 1.5)
+            tap((h // 2, w // 2), 1.5)
         verdict["notes"].append(f"quality button={q} texts={texts(root)[:30]}")
         if q:
             tap(q, 2.5)
@@ -285,7 +290,8 @@ def main():
 
 def dismiss_player(root):
     for _ in range(3):
-        c = find(root, "GOT IT", exact=True) or find(root, "Wait", exact=True)
+        c = (find(root, "GOT IT", exact=True) or find(root, "Wait", exact=True)
+             or find(root, "DENY", exact=True) or find(root, "Deny", exact=True))
         if not c:
             break
         tap(c, 1.5)
