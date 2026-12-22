@@ -107,7 +107,7 @@ def expand_navbar(root):
         root = dump()
     return root
 
-def poll_nxsha(seconds, scroll=True):
+def poll_nxsha(seconds, scroll=True, landscape=False):
     """Poll current sheet/list texts for an NxSha row, scrolling the list."""
     w, h = screen()
     deadline = time.time() + seconds
@@ -117,7 +117,10 @@ def poll_nxsha(seconds, scroll=True):
         seen = t
         if any("nxsha" in x.lower() for x in t):
             return True, t
-        if scroll:
+        if scroll and landscape:
+            # wm size reports portrait; the player sheet is landscape.
+            swipe(h // 2, int(w * 0.80), h // 2, int(w * 0.35), 400)
+        elif scroll:
             swipe(w // 2, int(h * 0.80), w // 2, int(h * 0.45), 400)
         else:
             time.sleep(3)
@@ -282,7 +285,7 @@ def main():
         if q:
             tap(q, 2.5)
             shot("player-quality")
-            ok, t = poll_nxsha(90)
+            ok, t = poll_nxsha(90, landscape=True)
             verdict["player_nxsha"] = ok
             verdict["notes"].append(f"player poll nxsha={ok} texts={t[:40]}")
             shot("player-quality-nxsha" if ok else "player-quality-no-nxsha")
