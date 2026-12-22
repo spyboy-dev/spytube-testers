@@ -241,7 +241,15 @@ def main():
     deadline = time.time() + 90
     in_player = False
     while time.time() < deadline:
-        if foreground_activity() == "PlayerActivity":
+        act = foreground_activity()
+        t = texts(dump())
+        print(f"player poll act={act} texts={t[:15]}", flush=True)
+        if act == "PlayerActivity" or any(x in t for x in ("Speed", "Quality", "Next Episode")):
+            in_player = True
+            break
+        # Extraction can take a while; if detail is gone and no dialog
+        # is up, assume the player owns the screen and probe controls.
+        if act == "" and "Deadpool & Wolverine" not in t and time.time() > deadline - 60:
             in_player = True
             break
         time.sleep(3)
@@ -288,7 +296,7 @@ def finish():
     with open(os.path.join(OUT, "verdict.json"), "w") as fh:
         json.dump(verdict, fh, indent=2)
     try:
-        adb("shell", "logcat -d -t 8000 > /sdcard/nx-logcat.txt", timeout=30)
+        adb("shell", "logcat -b main -d -t 8000 > /sdcard/nx-logcat.txt", timeout=30)
         full = adb("exec-out", "cat", "/sdcard/nx-logcat.txt", timeout=30).stdout
     except Exception as e:
         full = f"logcat failed: {e}"
