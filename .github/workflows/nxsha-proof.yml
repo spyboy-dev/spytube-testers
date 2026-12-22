@@ -47,6 +47,13 @@ jobs:
   test:
     needs: build
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: a30, api: 30, profile: "Nexus 5X" }
+          - { name: a34, api: 34, profile: pixel_6 }
+          - { name: a35, api: 35, profile: ${{ matrix.profile }} }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -60,8 +67,8 @@ jobs:
       - name: NxSha rows emulator run
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
-          profile: pixel_7
+          api-level: ${{ matrix.api }}
+          profile: ${{ matrix.profile }}
           arch: x86_64
           disable-linux-hw-accel: false
           disable-animations: true
@@ -72,5 +79,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-nxsha-proof
+          name: results-nxsha-proof-${{ matrix.name }}
           path: results/nxsha-proof
