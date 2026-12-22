@@ -124,8 +124,11 @@ def poll_nxsha(seconds, scroll=True):
     return False, seen
 
 def main():
+    print("devices:", adb("devices").stdout, flush=True)
+    print("boot:", adb("shell", "getprop", "sys.boot_completed").stdout, flush=True)
     adb("logcat", "-c")
-    adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+    out = adb("shell", "am", "start", "-n", PKG + "/.SplashActivity")
+    print("am start:", out.stdout, out.stderr, flush=True)
     root = None
     for i in range(15):
         time.sleep(3)
@@ -143,7 +146,7 @@ def main():
         if any(x in t for x in ("Top 10", "Welcome to SPYTube")) or find(root, "Search", exact=True):
             break
         if i == 6:
-            adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+            adb("shell", "am", "start", "-n", PKG + "/.SplashActivity")
     shot("home")
     c = None
     for attempt in range(4):
