@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 OUT = sys.argv[1]
 PERSONA = sys.argv[2]
 DOWNLOAD_ONLY = len(sys.argv) > 3 and sys.argv[3] == "download-only"
+CHANGED_ONLY = len(sys.argv) > 3 and sys.argv[3] == "changed-only"
 PKG = "com.spytube.app"
 os.makedirs(OUT, exist_ok=True)
 log = []
@@ -475,7 +476,12 @@ def finish():
 
 def main():
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
-    time.sleep(8)
+    if CHANGED_ONLY:
+        time.sleep(1)
+        shot("splash")
+        time.sleep(7)
+    else:
+        time.sleep(8)
     root = shot("launch")
     if any("Welcome" in x or "Start Watching" in x for x in texts(root)):
         root = shot("welcome")
@@ -487,6 +493,53 @@ def main():
         unreachable("update-dialog", "no update dialog on launch")
     root = dismiss_dialogs(root)
     root = shot("home")
+    if CHANGED_ONLY:
+        first_poster_tap(root)
+        time.sleep(4)
+        root = shot("detail")
+        root = download_sheet_step(root)
+        for _ in range(3):
+            swipe_down()
+        root = dump_ui()
+        played = tap_play_pill(root)
+        if played:
+            time.sleep(3)
+            if foreground()[1] == "TrailerActivity":
+                adb("shell", "input", "keyevent", "4")
+                time.sleep(2)
+                played = tap_play_pill(dump_ui())
+        if played:
+            root = None
+            for _ in range(15):
+                time.sleep(5)
+                pkg, act = foreground()
+                if act == "PlayerActivity":
+                    root = dismiss_dialogs(dump_ui(), system_only=True)
+                    break
+                if act == "DetailActivity":
+                    break
+                if not act:
+                    r = dump_ui()
+                    t = texts(r)
+                    if any(x in t for x in ("Next Episode", "Speed")) or ("Close" in t and "Play" not in t):
+                        root = dismiss_dialogs(r, system_only=True)
+                        break
+            if root is not None:
+                root = shot("player")
+                pw, ph = png_size(os.path.join(OUT, f"{step_no:02d}-player.png"))
+                tap(pw // 2, ph // 2)
+                time.sleep(1.5)
+                root = shot("player-controls")
+                r = dump_ui()
+                if not find(r, "Cast", contains=True):
+                    tap(pw // 2, ph // 2); time.sleep(1); r = dump_ui()
+                if tap_text(r, "Cast", contains=True):
+                    time.sleep(3)
+                    root = shot("player-cast-chooser")
+                else:
+                    unreachable("player-cast-chooser", f"no Cast button in {texts(r)[:20]}")
+        finish()
+        return
 
     swipe_up()
     swipe_up()
