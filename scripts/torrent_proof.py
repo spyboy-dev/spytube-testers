@@ -30,7 +30,7 @@ for attempt in range(12):
     time.sleep(2)
 time.sleep(3); print('after offline',texts(dump())[:20])
 shot('02-offline.png')
-print('torrents tap',tap_text('Torrents',exact=True))
+adb('shell','input','tap','785','212'); time.sleep(2); print('torrents texts',texts(dump())[:15])
 shot('03-torrents.png')
 print('search field tap',tap_text('Search torrents'))
 adb('shell','input','text','Deadpool%20Wolverine%202024'); time.sleep(1)
