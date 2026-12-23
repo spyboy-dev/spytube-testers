@@ -67,7 +67,9 @@ jobs:
           disable-linux-hw-accel: false
           disable-animations: true
           emulator-boot-timeout: 600
-          emulator-options: -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 6144 -cores 4
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
+          cores: 4
+          ram-size: 6144M
           script: |
             adb install -r app-release.apk
             python3 scripts/explore.py results/download-sheet pixel6-a34 changed-only
