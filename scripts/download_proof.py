@@ -101,6 +101,11 @@ if field:
 time.sleep(1)
 adb('shell', 'input', 'text', 'Deadpool')
 time.sleep(5)
+for _ in range(15):
+    xml = dump()
+    if any('Deadpool' in t for t in texts(xml)):
+        break
+    time.sleep(2)
 shot('04-search-results.png')
 xml = dump()
 verdict['search_texts'] = texts(xml)[:40]
@@ -152,7 +157,7 @@ time.sleep(1)
 shot('07b-download-sheet-expanded.png')
 all_texts = list(sheet_texts)
 torrent_shots = 0
-for i in range(10):
+for i in range(4):
     xml = dump()
     ts = texts(xml)
     all_texts += ts
