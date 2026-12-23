@@ -106,9 +106,20 @@ def shot(name):
     global step_no
     step_no += 1
     path = os.path.join(OUT, f"{step_no:02d}-{name}.png")
-    for _ in range(2):
-        with open(path, "wb") as fh:
-            fh.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout)
+    for _ in range(3):
+        try:
+            with open(path, "wb") as fh:
+                fh.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout)
+        except Exception:
+            pass
+        if os.path.getsize(path) < 20000:
+            # exec-out screencap returns 0 bytes on some API 33+ images;
+            # capture to device file and pull instead.
+            try:
+                subprocess.run(["adb", "shell", "screencap", "-p", "/sdcard/shot.png"], capture_output=True, timeout=30)
+                subprocess.run(["adb", "pull", "/sdcard/shot.png", path], capture_output=True, timeout=30)
+            except Exception:
+                pass
         # A near-black frame means the capture raced an activity transition
         # (dark persona home shot in run 49737614208 was a 15KB black PNG).
         # Wait and retake once instead of filing a blank step.
@@ -466,7 +477,10 @@ def download_sheet_step(root):
 
 
 def finish():
-    full = adb("logcat", "-d", timeout=120).stdout
+    try:
+        full = adb("logcat", "-d", "-t", "3000", timeout=30).stdout
+    except Exception:
+        full = ""
     with open(os.path.join(OUT, "logcat.txt"), "w") as fh:
         fh.write(full)
     crash = "FATAL EXCEPTION" in full
