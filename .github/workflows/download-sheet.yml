@@ -61,15 +61,16 @@ jobs:
       - name: Download sheet emulator run
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 31
+          api-level: 34
           profile: pixel_6
           arch: x86_64
           disable-linux-hw-accel: false
           disable-animations: true
           emulator-boot-timeout: 600
+          emulator-options: -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 6144 -cores 4
           script: |
             adb install -r app-release.apk
-            python3 scripts/explore.py results/download-sheet pixel6-a31 changed-only
+            python3 scripts/explore.py results/download-sheet pixel6-a34 changed-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
