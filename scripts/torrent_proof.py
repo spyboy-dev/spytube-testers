@@ -21,7 +21,7 @@ def tap_text(label,exact=False):
 def shot(name):
  with open(os.path.join(OUT,name),'wb') as f: f.write(subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True).stdout)
 adb('shell','monkey','-p','com.spytube.app','-c','android.intent.category.LAUNCHER','1'); time.sleep(8)
-shot('01-home.png')
+print('welcome tap',tap_text('Start Watching',exact=True)); time.sleep(2); shot('01-home.png')
 ok=False
 for attempt in range(12):
     ok=tap_text('Offline',exact=True)
