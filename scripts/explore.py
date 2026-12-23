@@ -17,6 +17,7 @@ OUT = sys.argv[1]
 PERSONA = sys.argv[2]
 DOWNLOAD_ONLY = len(sys.argv) > 3 and sys.argv[3] == "download-only"
 CHANGED_ONLY = len(sys.argv) > 3 and sys.argv[3] == "changed-only"
+LOADING_ONLY = len(sys.argv) > 3 and sys.argv[3] == "loading-only"
 PKG = "com.spytube.app"
 os.makedirs(OUT, exist_ok=True)
 log = []
@@ -509,6 +510,33 @@ def main():
         unreachable("update-dialog", "no update dialog on launch")
     root = dismiss_dialogs(root)
     root = shot("home")
+    if LOADING_ONLY:
+        # Shortest path to the loading card: first poster -> detail ->
+        # Download tap -> Searching Downloads shot. Loading card shows
+        # even for unreleased titles, so no search flow needed.
+        first_poster_tap(root)
+        time.sleep(4)
+        root = shot("detail")
+        nodes = download_nodes(root)
+        if nodes:
+            tap(*nodes[0])
+            for _ in range(10):
+                time.sleep(2)
+                r = dump_ui()
+                if any("Searching Downloads" in x for x in texts(r)):
+                    shot("searching-downloads-dialog")
+                    time.sleep(3)
+                    shot("searching-downloads-dialog-2")
+                    break
+                if any("Select Quality" in x for x in texts(r)):
+                    shot("download-quality-sheet")
+                    break
+            else:
+                shot("after-download-tap")
+        else:
+            unreachable("searching-downloads-dialog", "no Download node on detail")
+        finish()
+        return
     if CHANGED_ONLY:
         # Released title first: unreleased hero returns no links and
         # burns the whole sheet wait.
