@@ -61,7 +61,7 @@ jobs:
       - name: Download sheet emulator run
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
+          api-level: 31
           profile: pixel_6
           arch: x86_64
           disable-linux-hw-accel: false
