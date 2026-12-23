@@ -579,23 +579,29 @@ def main():
                 played = tap_play_pill(dump_ui())
         if played:
             root = None
-            for _ in range(15):
+            for _ in range(24):
                 time.sleep(5)
                 pkg, act = foreground()
                 if act == "PlayerActivity":
                     root = dismiss_dialogs(dump_ui(), system_only=True)
                     break
-                if act == "DetailActivity":
+                # Extraction runs on detail first; do not give up early.
+                r = dump_ui()
+                t = texts(r)
+                if any(x in t for x in ("Next Episode", "Speed", "Video Quality")) or ("Close" in t and "Play" not in t):
+                    root = dismiss_dialogs(r, system_only=True)
                     break
-                if not act:
-                    r = dump_ui()
-                    t = texts(r)
-                    if any(x in t for x in ("Next Episode", "Speed")) or ("Close" in t and "Play" not in t):
-                        root = dismiss_dialogs(r, system_only=True)
-                        break
+            if root is None:
+                shot("player-not-reached")
+                log.append({"note": f"player not reached fg={foreground()} texts={texts(dump_ui())[:20]}"})
             if root is not None:
                 root = shot("player")
                 pw, ph = png_size(os.path.join(OUT, f"{step_no:02d}-player.png"))
+                for _ in range(12):
+                    r = dump_ui()
+                    if find(r, "Cast", contains=True) or find(r, "Quality", contains=True):
+                        break
+                    tap(pw // 2, ph // 2); time.sleep(4)
                 tap(pw // 2, ph // 2)
                 time.sleep(1.5)
                 root = shot("player-controls")
