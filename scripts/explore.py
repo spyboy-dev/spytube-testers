@@ -354,7 +354,7 @@ def wait_download_sheet():
     full height first so several ungrouped rows and the provider tag
     are visible in one frame, then scrolled once for a second shot."""
     searching_shot = False
-    for _ in range(30):
+    for _ in range(75):
         time.sleep(4)
         r = dump_ui()
         t = texts(r)
@@ -494,7 +494,30 @@ def main():
     root = dismiss_dialogs(root)
     root = shot("home")
     if CHANGED_ONLY:
-        first_poster_tap(root)
+        # Released title first: unreleased hero returns no links and
+        # burns the whole sheet wait.
+        root = expand_navbar(root)
+        if not tap_text(root, "Search"):
+            w, h = screen_size()
+            tap(int(w * 0.87), int(h * 0.905))
+            time.sleep(2)
+        time.sleep(2)
+        root = dump_ui()
+        if not tap_text(root, "Search movies", contains=True):
+            w, h = screen_size()
+            tap(w // 2, int(h * 0.12))
+        time.sleep(1)
+        adb("shell", "input", "text", "Deadpool")
+        time.sleep(5)
+        root = dump_ui()
+        w, h = screen_size()
+        for node in root.iter("node"):
+            desc = (node.get("text") or "") + " " + (node.get("content-desc") or "")
+            if "Deadpool & Wolverine" in desc:
+                c = bounds_center(node.get("bounds"))
+                if c and c[1] > h * 0.15:
+                    tap(*c)
+                    break
         time.sleep(4)
         root = shot("detail")
         root = download_sheet_step(root)
