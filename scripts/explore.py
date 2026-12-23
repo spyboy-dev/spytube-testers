@@ -586,7 +586,10 @@ def main():
                     root = dismiss_dialogs(dump_ui(), system_only=True)
                     break
                 # Extraction runs on detail first; do not give up early.
-                r = dump_ui()
+                r = dismiss_dialogs(dump_ui(), system_only=True)
+                if foreground()[1] == "PlayerActivity":
+                    root = r
+                    break
                 t = texts(r)
                 if any(x in t for x in ("Next Episode", "Speed", "Video Quality")) or ("Close" in t and "Play" not in t):
                     root = dismiss_dialogs(r, system_only=True)
