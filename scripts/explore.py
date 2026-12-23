@@ -411,8 +411,10 @@ def download_sheet_step(root):
         return dump_ui()
     # Fallback: search a released movie and download from its detail.
     log.append({"note": "download fallback: searching Deadpool"})
+    adb("shell", "am", "force-stop", PKG)
+    time.sleep(1)
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
-    time.sleep(6)
+    time.sleep(7)
     root = dump_ui()
     tap_text(root, "Start Watching")
     time.sleep(3)
