@@ -29,7 +29,7 @@ jobs:
           key: gradle-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties') }}
           restore-keys: gradle-
       - name: Unit tests and release APK (R8 shrink)
-        run: ./gradlew :app:testDebugUnitTest --tests 'com.spytube.app.PlaybackSourcePolicyTest.exactTitleMatch*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.sourceNamesWrongTitle*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.unreleasedGate*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.futureReleaseDate*' assembleRelease --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.spytube.app.PlaybackSourcePolicyTest.exactTitleMatch*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.sourceNamesWrongTitle*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.unreleasedGate*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.futureReleaseDate*' --tests 'com.spytube.app.TorrentFilterTest' assembleRelease --stacktrace
       - name: Sign release APK for emulator smoke (re-signed locally with release key)
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
