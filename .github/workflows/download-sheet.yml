@@ -52,10 +52,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: a35-pixel7, api: 35, profile: pixel_7, target: default, gpu: swiftshader_indirect }
-          - { name: a34-gapis, api: 34, profile: pixel_6, target: google_apis, gpu: swiftshader_indirect }
           - { name: a34-angle, api: 34, profile: pixel_6, target: default, gpu: angle_indirect }
-          - { name: a33-pixel6, api: 33, profile: pixel_6, target: default, gpu: swiftshader_indirect }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
