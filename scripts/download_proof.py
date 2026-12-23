@@ -63,6 +63,8 @@ def swipe(x1, y1, x2, y2, ms=400):
 verdict = {}
 adb('logcat', '-c')
 adb('shell', 'pm', 'clear', PKG)
+adb('shell', 'pm', 'grant', PKG, 'android.permission.ACCESS_FINE_LOCATION')
+adb('shell', 'pm', 'grant', PKG, 'android.permission.ACCESS_COARSE_LOCATION')
 time.sleep(1)
 # Splash frames from cold start
 adb('shell', 'am', 'start', '-n', f'{PKG}/.SplashActivity')
@@ -189,7 +191,9 @@ adb('shell', 'input', 'tap', '540', '540')
 time.sleep(1)
 shot('09b-player-controls.png')
 # Cast
-cast_tapped = tap_text('Cast', timeout=6)
+cast_tapped = tap_text('Cast', timeout=3)
+if not cast_tapped:
+    adb('shell', 'input', 'tap', '2120', '90')
 time.sleep(3)
 shot('10-cast-sheet-droplet.png')
 xml = dump()
@@ -200,7 +204,9 @@ time.sleep(1)
 adb('shell', 'input', 'tap', '540', '540')
 time.sleep(1)
 # Quality
-q = tap_text('Quality', timeout=6) or tap_text('1080p', timeout=3) or tap_text('720p', timeout=3)
+q = tap_text('Quality', timeout=6)
+if not q:
+    adb('shell', 'input', 'tap', '1160', '990')
 time.sleep(3)
 shot('11-video-quality-droplet.png')
 xml = dump()
