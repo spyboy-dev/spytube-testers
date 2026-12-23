@@ -69,7 +69,7 @@ jobs:
           emulator-boot-timeout: 600
           script: |
             adb install -r app-release.apk
-            python3 scripts/explore.py results/download-sheet pixel6-a31 download-only
+            python3 scripts/explore.py results/download-sheet pixel6-a31 changed-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
