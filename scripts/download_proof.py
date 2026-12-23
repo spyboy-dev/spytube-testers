@@ -191,14 +191,9 @@ time.sleep(8)
 shot('09-player.png')
 xml = dump()
 verdict['player_texts'] = texts(xml)[:60]
-# tap centre to show controls
-adb('shell', 'input', 'tap', '540', '540')
-time.sleep(1)
 shot('09b-player-controls.png')
 # Cast
-cast_tapped = tap_text('Cast', timeout=3)
-if not cast_tapped:
-    adb('shell', 'input', 'tap', '2120', '90')
+adb('shell', 'input', 'tap', '2120', '80')
 time.sleep(3)
 shot('10-cast-sheet-droplet.png')
 xml = dump()
@@ -206,12 +201,8 @@ verdict['cast_texts'] = texts(xml)[:60]
 verdict['cast_quot_entity_seen'] = any('&quot;' in t for t in verdict['cast_texts'])
 adb('shell', 'input', 'keyevent', '4')
 time.sleep(1)
-adb('shell', 'input', 'tap', '540', '540')
-time.sleep(1)
 # Quality
-q = tap_text('Quality', timeout=6)
-if not q:
-    adb('shell', 'input', 'tap', '1160', '990')
+adb('shell', 'input', 'tap', '1220', '990')
 time.sleep(3)
 shot('11-video-quality-droplet.png')
 xml = dump()
@@ -226,7 +217,7 @@ for i in range(8):
     if any(t.strip() == 'Torrent' for t in ts) and qshots < 2:
         shot(f'12-quality-torrent-{qshots}.png')
         qshots += 1
-    swipe(540, 1900, 540, 1000, 450)
+    swipe(1200, 800, 1200, 300, 450)
     time.sleep(1.2)
 verdict['quality_torrent_chip_exact'] = any(t.strip() == 'Torrent' for t in qall)
 verdict['quality_torrent_chip_long'] = [t for t in qall if t.startswith('Torrent ')][:10]
