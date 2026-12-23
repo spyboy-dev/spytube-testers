@@ -8,7 +8,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: spytube-release-apk
-          run-id: 51258468342
+          run-id: 51280536010
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Enable KVM
         run: |
