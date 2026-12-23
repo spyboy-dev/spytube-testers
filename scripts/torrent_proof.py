@@ -22,7 +22,7 @@ def shot(name):
  with open(os.path.join(OUT,name),'wb') as f: f.write(subprocess.run(['adb','exec-out','screencap','-p'],capture_output=True).stdout)
 adb('shell','monkey','-p','com.spytube.app','-c','android.intent.category.LAUNCHER','1'); time.sleep(8)
 shot('01-home.png')
-print('offline tap',tap_text('Offline',exact=True)); adb('shell','input','tap','730','2140'); time.sleep(3)
+adb('shell','input','tap','730','2145'); time.sleep(3); print('after offline',texts(dump())[:20])
 shot('02-offline.png')
 print('torrents tap',tap_text('Torrents',exact=True))
 shot('03-torrents.png')
