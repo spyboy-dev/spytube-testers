@@ -294,7 +294,7 @@ def dismiss_dialogs(root, system_only=False):
     # screenshot in runs 49725136146, 49731160191 and 49737614208 (all
     # byte-identical to detail-scroll). There, only the system immersive
     # confirmation ("GOT IT") and ANR ("Wait") may be tapped.
-    labels = ("GOT IT", "Wait") if system_only else (
+    labels = ("GOT IT", "Wait", "ALLOW", "Allow") if system_only else (
         "Wait", "Start Watching", "GOT IT", "Got it", "OK", "Later", "Skip", "Close", "Dismiss")
     for _ in range(6):
         tapped = False
