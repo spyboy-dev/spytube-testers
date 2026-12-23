@@ -86,14 +86,19 @@ xml = dump()
 ns = nodes(xml)
 field = None
 for n in ns:
-    if n['y1'] < 500 and (n['x2'] - n['x1']) > 500:
+    if 'Search movies' in (n['text'] or n['desc']):
         field = n
         break
+if field is None:
+    for n in ns:
+        if n['y1'] > 1500 and (n['x2'] - n['x1']) > 500:
+            field = n
+            break
 if field:
     tap_node(field)
 time.sleep(1)
 adb('shell', 'input', 'text', 'Deadpool')
-time.sleep(4)
+time.sleep(5)
 shot('04-search-results.png')
 xml = dump()
 verdict['search_texts'] = texts(xml)[:40]
