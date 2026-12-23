@@ -8,7 +8,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: spytube-release-apk
-          run-id: 51249011245
+          run-id: 51258468342
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Enable KVM
         run: |
@@ -20,13 +20,13 @@ jobs:
           api-level: 30
           profile: pixel_6
           arch: x86_64
-          disable-animations: true
+          disable-animations: false
           emulator-boot-timeout: 600
           script: |
             adb install -r app-release.apk
-            python3 scripts/torrent_proof.py results/torrent-proof
+            python3 scripts/download_proof.py results/download-proof
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-torrent-proof
-          path: results/torrent-proof
+          name: results-download-proof
+          path: results/download-proof
