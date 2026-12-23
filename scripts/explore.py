@@ -411,12 +411,13 @@ def download_sheet_step(root):
         return dump_ui()
     # Fallback: search a released movie and download from its detail.
     log.append({"note": "download fallback: searching Deadpool"})
-    adb("shell", "input", "keyevent", "4")
-    time.sleep(2)
-    root = expand_navbar(dump_ui())
+    adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+    time.sleep(5)
+    root = dismiss_dialogs(dump_ui())
+    root = expand_navbar(root)
     if not tap_text(root, "Search"):
-        w, h = screen_size()
-        tap(int(w * 0.87), int(h * 0.905))
+        unreachable("download-fallback", "no Search tab")
+        return dump_ui()
     time.sleep(2)
     root = dump_ui()
     if not tap_text(root, "Search movies", contains=True):
