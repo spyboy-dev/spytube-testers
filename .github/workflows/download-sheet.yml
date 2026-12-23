@@ -76,7 +76,7 @@ jobs:
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu ${{ matrix.gpu }}
           script: |
             adb install -r app-release.apk
-            python3 scripts/explore.py results/${{ matrix.name }} ${{ matrix.name }} loading-only
+            python3 scripts/explore.py results/${{ matrix.name }} ${{ matrix.name }} changed-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
