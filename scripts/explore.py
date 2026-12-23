@@ -415,8 +415,8 @@ def download_sheet_step(root):
     time.sleep(2)
     root = expand_navbar(dump_ui())
     if not tap_text(root, "Search"):
-        unreachable("download-fallback", "no Search tab")
-        return dump_ui()
+        w, h = screen_size()
+        tap(int(w * 0.87), int(h * 0.905))
     time.sleep(2)
     root = dump_ui()
     if not tap_text(root, "Search movies", contains=True):
