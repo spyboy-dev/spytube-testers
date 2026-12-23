@@ -494,9 +494,11 @@ def finish():
 def main():
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
     if CHANGED_ONLY:
-        time.sleep(1)
+        time.sleep(0.4)
         shot("splash")
-        time.sleep(7)
+        time.sleep(1)
+        shot("splash-2")
+        time.sleep(6)
     else:
         time.sleep(8)
     root = shot("launch")
@@ -603,8 +605,29 @@ def main():
                 if tap_text(r, "Cast", contains=True):
                     time.sleep(3)
                     root = shot("player-cast-chooser")
+                    adb("shell", "input", "keyevent", "4"); time.sleep(1)
                 else:
                     unreachable("player-cast-chooser", f"no Cast button in {texts(r)[:20]}")
+                # Player quality list (Video Quality sheet).
+                r = dump_ui()
+                if not find(r, "Quality", contains=True):
+                    tap(pw // 2, ph // 2); time.sleep(1); r = dump_ui()
+                opened = False
+                for n in ("Quality", "Auto", "1080", "720"):
+                    if tap_text(r, n, contains=True):
+                        opened = True; break
+                if opened:
+                    time.sleep(3)
+                    root = shot("player-quality-menu")
+                    # Scroll once for torrent rows lower in the list.
+                    adb("shell", "input", "swipe", str(pw // 2), str(int(ph * 0.8)),
+                        str(pw // 2), str(int(ph * 0.3)), "300")
+                    time.sleep(2)
+                    root = shot("player-quality-menu-scroll")
+                    adb("shell", "input", "keyevent", "4"); time.sleep(1)
+                else:
+                    unreachable("player-quality-menu",
+                                f"no quality action in {texts(r)[:20]}")
         finish()
         return
 
