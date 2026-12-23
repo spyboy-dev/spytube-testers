@@ -48,6 +48,14 @@ jobs:
   test:
     needs: build
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: a35-pixel7, api: 35, profile: pixel_7, target: default, gpu: swiftshader_indirect }
+          - { name: a34-gapis, api: 34, profile: pixel_6, target: google_apis, gpu: swiftshader_indirect }
+          - { name: a34-angle, api: 34, profile: pixel_6, target: default, gpu: angle_indirect }
+          - { name: a33-pixel6, api: 33, profile: pixel_6, target: default, gpu: swiftshader_indirect }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -58,21 +66,22 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Download sheet emulator run
+      - name: Loading droplet emulator run
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
-          profile: pixel_6
+          api-level: ${{ matrix.api }}
+          profile: ${{ matrix.profile }}
+          target: ${{ matrix.target }}
           arch: x86_64
           disable-linux-hw-accel: false
           disable-animations: true
           emulator-boot-timeout: 600
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu ${{ matrix.gpu }}
           script: |
             adb install -r app-release.apk
-            python3 scripts/explore.py results/download-sheet pixel6-a34 changed-only
+            python3 scripts/explore.py results/${{ matrix.name }} ${{ matrix.name }} loading-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-download-sheet
-          path: results/download-sheet
+          name: results-${{ matrix.name }}
+          path: results/${{ matrix.name }}
