@@ -122,12 +122,14 @@ def shot(name):
 
 
 def dump_ui():
-    adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
-    out = adb("exec-out", "cat", "/sdcard/ui.xml").stdout
-    try:
-        return ET.fromstring(out)
-    except Exception:
-        return None
+    for _ in range(4):
+        adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+        out = adb("exec-out", "cat", "/sdcard/ui.xml").stdout
+        try:
+            return ET.fromstring(out)
+        except Exception:
+            time.sleep(2)
+    return None
 
 
 def texts(root):
@@ -511,7 +513,7 @@ def main():
         time.sleep(5)
         root = dump_ui()
         w, h = screen_size()
-        for node in root.iter("node"):
+        for node in (root.iter("node") if root is not None else []):
             desc = (node.get("text") or "") + " " + (node.get("content-desc") or "")
             if "Deadpool & Wolverine" in desc:
                 c = bounds_center(node.get("bounds"))
