@@ -194,7 +194,7 @@ verdict['player_texts'] = texts(xml)[:60]
 open(os.path.join(OUT,'player-ui.xml'),'w').write(xml)
 shot('09b-player-controls.png')
 # Cast
-adb('shell', 'input', 'tap', '2120', '80')
+adb('shell', 'input', 'tap', '1995', '80')
 time.sleep(3)
 shot('10-cast-sheet-droplet.png')
 xml = dump()
@@ -203,7 +203,7 @@ verdict['cast_quot_entity_seen'] = any('&quot;' in t for t in verdict['cast_text
 adb('shell', 'input', 'keyevent', '4')
 time.sleep(1)
 # Quality
-adb('shell', 'input', 'tap', '1220', '990')
+adb('shell', 'input', 'tap', '1095', '990')
 time.sleep(3)
 shot('11-video-quality-droplet.png')
 xml = dump()
