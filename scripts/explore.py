@@ -616,7 +616,10 @@ def main():
                     root = shot("player-cast-chooser")
                     adb("shell", "input", "keyevent", "4"); time.sleep(1)
                 else:
-                    unreachable("player-cast-chooser", f"no Cast button in {texts(r)[:20]}")
+                    tap(pw // 2, ph // 2); time.sleep(1)
+                    tap(int(pw * 0.883), int(ph * 0.07)); time.sleep(4)
+                    root = shot("player-cast-chooser")
+                    adb("shell", "input", "keyevent", "4"); time.sleep(1)
                 # Player quality list (Video Quality sheet).
                 r = dump_ui()
                 if not find(r, "Quality", contains=True):
@@ -625,6 +628,8 @@ def main():
                 for n in ("Quality", "Auto", "1080", "720"):
                     if tap_text(r, n, contains=True):
                         opened = True; break
+                if not opened:
+                    tap(int(pw * 0.535), int(ph * 0.91)); opened = True
                 if opened:
                     time.sleep(3)
                     root = shot("player-quality-menu")
