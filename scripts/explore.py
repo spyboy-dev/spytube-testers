@@ -226,6 +226,21 @@ def screen_size():
     return (int(m.group(1)), int(m.group(2))) if m else (1080, 2400)
 
 
+def gfxinfo(tag):
+    out = adb("shell", "dumpsys", "gfxinfo", PKG).stdout
+    keep = [ln.strip() for ln in out.splitlines() if any(k in ln for k in (
+        "Total frames rendered", "Janky frames", "50th percentile",
+        "90th percentile", "95th percentile", "99th percentile",
+        "Number Missed Vsync", "Number High input latency",
+        "Number Slow UI thread", "Number Slow bitmap uploads",
+        "Number Slow issue draw commands"))]
+    with open(os.path.join(OUT, f"gfxinfo-{tag}.txt"), "w") as fh:
+        fh.write("\n".join(keep) + "\n\n" + out)
+    log.append({"note": f"gfxinfo {tag}: " + "; ".join(keep)})
+    print(f"gfxinfo {tag}:", "; ".join(keep))
+    return keep
+
+
 def swipe_up():
     w, h = screen_size()
     adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.75)), str(w // 2), str(int(h * 0.3)), "300")
@@ -374,16 +389,46 @@ def wait_download_sheet():
         t = texts(r)
         if any("Select Quality" in x for x in t):
             w, h = screen_size()
-            adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.82)),
-                str(w // 2), str(int(h * 0.30)), "400")
-            time.sleep(2)
-            shot("download-quality-sheet")
-            adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.80)),
-                str(w // 2), str(int(h * 0.45)), "400")
-            time.sleep(2)
-            shot("download-quality-sheet-scroll")
-            adb("shell", "input", "keyevent", "4")
             time.sleep(1)
+            shot("download-quality-sheet")
+            # Normal list swipes must scroll rows, never close sheet.
+            for i in range(3):
+                adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.80)),
+                    str(w // 2), str(int(h * 0.45)), "350")
+                time.sleep(1)
+            r2 = shot("download-quality-sheet-scroll")
+            still_open = any("Select Quality" in x for x in texts(r2))
+            log.append({"note": f"sheet still open after list scroll up: {still_open}"})
+            adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.45)),
+                str(w // 2), str(int(h * 0.80)), "350")
+            time.sleep(1)
+            r3 = shot("sheet-after-list-swipe-down")
+            still_open2 = any("Select Quality" in x for x in texts(r3))
+            log.append({"note": f"sheet still open after list swipe down: {still_open2}"})
+            gfxinfo("sheet")
+            # Deliberate handle drag down must close. Handle sits above
+            # the Select Quality title.
+            title_y = None
+            for node in (r3.iter("node") if r3 is not None else []):
+                if "Select Quality" in (node.get("text") or ""):
+                    c = bounds_center(node.get("bounds"))
+                    if c:
+                        title_y = c[1]
+                    break
+            if title_y:
+                hy = max(60, title_y - int(h * 0.045))
+                adb("shell", "input", "swipe", str(w // 2), str(hy),
+                    str(w // 2), str(hy + int(h * 0.35)), "700")
+                time.sleep(2)
+                r4 = shot("sheet-after-handle-drag")
+                closed = not any("Select Quality" in x for x in texts(r4))
+                log.append({"note": f"sheet closed after handle drag: {closed} handle_y={hy} title_y={title_y}"})
+                if not closed:
+                    adb("shell", "input", "keyevent", "4")
+                    time.sleep(1)
+            else:
+                adb("shell", "input", "keyevent", "4")
+                time.sleep(1)
             return True
         if any("No Downloads Found" in x for x in t):
             shot("download-no-links")
@@ -395,6 +440,7 @@ def wait_download_sheet():
             if not searching_shot:
                 searching_shot = True
                 shot("searching-downloads-dialog")
+                adb("shell", "dumpsys", "gfxinfo", PKG, "reset")
             continue
         if not searching_shot:
             # No searching dialog at all: the tap hit the series hero
@@ -475,6 +521,60 @@ def download_sheet_step(root):
     tap(*nodes[0])
     wait_download_sheet()
     return dump_ui()
+
+
+def brand_new_day_step():
+    """Unreleased Spider-Man: Brand New Day (2026) must show no rows."""
+    try:
+        adb("shell", "am", "force-stop", PKG)
+        time.sleep(1)
+        adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+        time.sleep(8)
+        root = dismiss_dialogs(dump_ui())
+        root = expand_navbar(root)
+        if not tap_text(root, "Search"):
+            w, h = screen_size()
+            tap(int(w * 0.87), int(h * 0.905))
+            time.sleep(2)
+        time.sleep(2)
+        root = dump_ui()
+        if not tap_text(root, "Search movies", contains=True):
+            w, h = screen_size()
+            tap(w // 2, int(h * 0.12))
+        time.sleep(1)
+        adb("shell", "input", "text", "Spider-Man%sBrand%sNew%sDay")
+        time.sleep(6)
+        root = shot("brand-new-day-results")
+        w, h = screen_size()
+        tapped = False
+        for node in (root.iter("node") if root is not None else []):
+            desc = (node.get("text") or "") + " " + (node.get("content-desc") or "")
+            if "Brand New Day" in desc:
+                c = bounds_center(node.get("bounds"))
+                if c and c[1] > h * 0.15:
+                    tap(*c)
+                    tapped = True
+                    break
+        if not tapped:
+            unreachable("brand-new-day", "no Brand New Day result node")
+            return
+        time.sleep(5)
+        root = shot("brand-new-day-detail")
+        nodes = download_nodes(root)
+        if not nodes:
+            unreachable("brand-new-day", "no Download node on detail")
+            return
+        tap(*nodes[0])
+        time.sleep(6)
+        r = shot("brand-new-day-download")
+        t = texts(r)
+        has_rows = any("Select Quality" in x for x in t)
+        no_links = any("No Downloads Found" in x or "No download" in x for x in t)
+        log.append({"note": f"brand new day: select_quality={has_rows} no_links={no_links} texts={t[:20]}"})
+        if tap_text(dump_ui(), "OK"):
+            time.sleep(1)
+    except Exception as e:
+        log.append({"note": f"brand new day step error: {e}"})
 
 
 def finish():
@@ -679,6 +779,7 @@ def main():
         unreachable("detail-genre", "no genre chip node on detail")
     root = download_sheet_step(root)
     if DOWNLOAD_ONLY:
+        brand_new_day_step()
         finish()
         return
 
