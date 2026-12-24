@@ -68,7 +68,7 @@ jobs:
           arch: x86_64
           disable-linux-hw-accel: false
           disable-animations: true
-          emulator-options: -gpu angle_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -gpu angle -no-window -no-snapshot -noaudio -no-boot-anim -no-metrics
           emulator-boot-timeout: 600
           script: |
             adb install -r app-release.apk
