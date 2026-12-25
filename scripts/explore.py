@@ -399,7 +399,7 @@ def wait_download_sheet():
                     if c: title_y0 = c[1]
                     break
             if title_y0:
-                hy0 = max(60, title_y0 - int(h * 0.045))
+                hy0 = max(60, title_y0 - int(h * 0.018))
                 adb("shell", "input", "swipe", str(w // 2), str(hy0),
                     str(w // 2), str(max(80, hy0 - int(h * 0.30))), "700")
                 time.sleep(2)
@@ -429,7 +429,7 @@ def wait_download_sheet():
                         title_y = c[1]
                     break
             if title_y:
-                hy = max(60, title_y - int(h * 0.045))
+                hy = max(60, title_y - int(h * 0.018))
                 adb("shell", "input", "swipe", str(w // 2), str(hy),
                     str(w // 2), str(hy + int(h * 0.35)), "700")
                 time.sleep(2)
