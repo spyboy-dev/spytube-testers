@@ -61,11 +61,12 @@ jobs:
       - name: Player proof emulator run
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 31
+          api-level: 34
           profile: pixel_6
           arch: x86_64
           disable-linux-hw-accel: false
           disable-animations: true
+          emulator-options: -no-window -gpu angle_indirect -no-snapshot -noaudio -no-boot-anim
           emulator-boot-timeout: 600
           script: |
             adb install -r app-release.apk
