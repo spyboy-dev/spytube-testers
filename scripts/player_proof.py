@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os, re, subprocess, sys, time, xml.etree.ElementTree as ET
+import os, re, shlex, subprocess, sys, time, xml.etree.ElementTree as ET
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "results/player-proof"
 os.makedirs(OUT, exist_ok=True)
@@ -59,11 +59,23 @@ def texts(root):
 def launch(title, tmdb, is_tv=False, season=1, episode=1):
     adb("shell", "am", "force-stop", "com.spytube.app")
     time.sleep(1)
-    args = ["shell", "am", "start", "-n", "com.spytube.app/.PlayerActivity",
-            "--es", "title", title, "--es", "tmdbId", str(tmdb)]
+    cmd = "am start -n com.spytube.app/.PlayerActivity --es title " + shlex.quote(title) + " --es tmdbId " + str(tmdb)
     if is_tv:
-        args += ["--ez", "isTv", "true", "--ei", "season", str(season), "--ei", "episode", str(episode)]
-    print(adb(*args), flush=True)
+        cmd += f" --ez isTv true --ei season {season} --ei episode {episode}"
+    print(adb("shell", cmd), flush=True)
+    time.sleep(3)
+    dismiss()
+
+def dismiss():
+    for _ in range(4):
+        dismiss()
+        root = dump()
+        ts = texts(root)
+        if any("GOT IT" in t for t in ts):
+            tap_text(root, "GOT IT", 1.5); continue
+        if any("ALLOW" in t.upper() and "location" in " ".join(ts).lower() for t in ts):
+            tap_text(root, "DON", 1.5); continue
+        break
 
 def wait_playing(name, seconds=75):
     # Poll screenshots; advancing proof = two frames seconds apart + UI time text if present.
@@ -71,6 +83,7 @@ def wait_playing(name, seconds=75):
     shot(name + "-a")
     while time.time() - start < seconds:
         time.sleep(10)
+        dismiss()
         root = dump()
         ts = texts(root)
         print(name, "texts:", ts[:20], flush=True)
@@ -104,6 +117,8 @@ def main():
     time.sleep(2)
     print(adb("install", "-r", "app-release.apk", timeout=180), flush=True)
     adb("logcat", "-c")
+    for perm in ["android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION","android.permission.POST_NOTIFICATIONS"]:
+        print(adb("shell", "pm", "grant", "com.spytube.app", perm), flush=True)
 
     # Title 1: Deadpool & Wolverine (movie)
     launch("Deadpool & Wolverine", 533535)
