@@ -72,7 +72,7 @@ jobs:
           emulator-boot-timeout: 600
           script: |
             adb install -r app-release.apk
-            python3 scripts/explore.py results/download-sheet pixel7-a34 download-only
+            python3 scripts/explore.py results/download-sheet pixel7-a34
       - uses: actions/upload-artifact@v4
         if: always()
         with:
