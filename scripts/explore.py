@@ -387,30 +387,43 @@ def wait_download_sheet():
         time.sleep(4)
         r = dump_ui()
         t = texts(r)
-        if any("Select Quality" in x for x in t):
+        if any("Download Quality" in x for x in t):
             w, h = screen_size()
             time.sleep(1)
             shot("download-quality-sheet")
+            # Handle drag up expands centre window to full.
+            title_y0 = None
+            for node in (r.iter("node") if r is not None else []):
+                if "Download Quality" in (node.get("text") or ""):
+                    c = bounds_center(node.get("bounds"))
+                    if c: title_y0 = c[1]
+                    break
+            if title_y0:
+                hy0 = max(60, title_y0 - int(h * 0.045))
+                adb("shell", "input", "swipe", str(w // 2), str(hy0),
+                    str(w // 2), str(max(80, hy0 - int(h * 0.30))), "700")
+                time.sleep(2)
+                shot("download-quality-full")
             # Normal list swipes must scroll rows, never close sheet.
             for i in range(3):
                 adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.80)),
                     str(w // 2), str(int(h * 0.45)), "350")
                 time.sleep(1)
             r2 = shot("download-quality-sheet-scroll")
-            still_open = any("Select Quality" in x for x in texts(r2))
+            still_open = any("Download Quality" in x for x in texts(r2))
             log.append({"note": f"sheet still open after list scroll up: {still_open}"})
             adb("shell", "input", "swipe", str(w // 2), str(int(h * 0.45)),
                 str(w // 2), str(int(h * 0.80)), "350")
             time.sleep(1)
             r3 = shot("sheet-after-list-swipe-down")
-            still_open2 = any("Select Quality" in x for x in texts(r3))
+            still_open2 = any("Download Quality" in x for x in texts(r3))
             log.append({"note": f"sheet still open after list swipe down: {still_open2}"})
             gfxinfo("sheet")
             # Deliberate handle drag down must close. Handle sits above
-            # the Select Quality title.
+            # the Download Quality title.
             title_y = None
             for node in (r3.iter("node") if r3 is not None else []):
-                if "Select Quality" in (node.get("text") or ""):
+                if "Download Quality" in (node.get("text") or ""):
                     c = bounds_center(node.get("bounds"))
                     if c:
                         title_y = c[1]
@@ -421,7 +434,7 @@ def wait_download_sheet():
                     str(w // 2), str(hy + int(h * 0.35)), "700")
                 time.sleep(2)
                 r4 = shot("sheet-after-handle-drag")
-                closed = not any("Select Quality" in x for x in texts(r4))
+                closed = not any("Download Quality" in x for x in texts(r4))
                 log.append({"note": f"sheet closed after handle drag: {closed} handle_y={hy} title_y={title_y}"})
                 if not closed:
                     adb("shell", "input", "keyevent", "4")
@@ -568,7 +581,7 @@ def brand_new_day_step():
         time.sleep(6)
         r = shot("brand-new-day-download")
         t = texts(r)
-        has_rows = any("Select Quality" in x for x in t)
+        has_rows = any("Download Quality" in x for x in t)
         no_links = any("No Downloads Found" in x or "No download" in x for x in t)
         log.append({"note": f"brand new day: select_quality={has_rows} no_links={no_links} texts={t[:20]}"})
         if tap_text(dump_ui(), "OK"):
@@ -630,7 +643,7 @@ def main():
                     time.sleep(3)
                     shot("searching-downloads-dialog-2")
                     break
-                if any("Select Quality" in x for x in texts(r)):
+                if any("Download Quality" in x for x in texts(r)):
                     shot("download-quality-sheet")
                     break
             else:
