@@ -68,7 +68,6 @@ def launch(title, tmdb, is_tv=False, season=1, episode=1):
 
 def dismiss():
     for _ in range(4):
-        dismiss()
         root = dump()
         ts = texts(root)
         if any("GOT IT" in t for t in ts):
@@ -117,7 +116,7 @@ def main():
     time.sleep(2)
     print(adb("install", "-r", "app-release.apk", timeout=180), flush=True)
     adb("logcat", "-c")
-    for perm in ["android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION","android.permission.POST_NOTIFICATIONS"]:
+    for perm in ["android.permission.POST_NOTIFICATIONS"]:
         print(adb("shell", "pm", "grant", "com.spytube.app", perm), flush=True)
 
     # Title 1: Deadpool & Wolverine (movie)
