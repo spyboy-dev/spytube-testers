@@ -56,12 +56,14 @@ def tap_text(root, needle, wait=1.0):
 def texts(root):
     return [t for t, d, x, y, b in nodes(root) if t]
 
-def launch(title, tmdb, is_tv=False, season=1, episode=1):
+def launch(title, tmdb, is_tv=False, season=1, episode=1, sheet=None):
     adb("shell", "am", "force-stop", "com.spytube.app")
     time.sleep(1)
     cmd = "am start -n com.spytube.app/.PlayerActivity --es title " + shlex.quote(title) + " --es tmdbId " + str(tmdb)
     if is_tv:
         cmd += f" --ez isTv true --ei season {season} --ei episode {episode}"
+    if sheet:
+        cmd += " --es initialSheet " + sheet
     print(adb("shell", cmd), flush=True)
     time.sleep(3)
     dismiss()
@@ -72,7 +74,7 @@ def dismiss():
         ts = texts(root)
         if any("GOT IT" in t for t in ts):
             tap_text(root, "GOT IT", 1.5); continue
-        if any("ALLOW" in t.upper() and "location" in " ".join(ts).lower() for t in ts):
+        if any("ALLOW" in t.upper() for t in ts) and any(k in " ".join(ts).lower() for k in ["location", "nearby", "devices"]):
             tap_text(root, "DON", 1.5); continue
         break
 
@@ -116,41 +118,34 @@ def main():
     time.sleep(2)
     print(adb("install", "-r", "app-release.apk", timeout=180), flush=True)
     adb("logcat", "-c")
-    for perm in ["android.permission.POST_NOTIFICATIONS"]:
+    for perm in ["android.permission.POST_NOTIFICATIONS","android.permission.BLUETOOTH_CONNECT","android.permission.NEARBY_WIFI_DEVICES"]:
         print(adb("shell", "pm", "grant", "com.spytube.app", perm), flush=True)
 
-    # Title 1: Deadpool & Wolverine (movie)
+    # Title 1: Deadpool & Wolverine (movie), provider rows via initialSheet
     launch("Deadpool & Wolverine", 533535)
-    wait_playing("deadpool-auto", 60)
-    root = open_quality()
-    shot("deadpool-quality")
-    print("quality texts:", texts(root), flush=True)
+    wait_playing("deadpool-auto", 45)
+    launch("Deadpool & Wolverine", 533535, sheet="quality")
+    time.sleep(25); dismiss(); shot("deadpool-quality")
+    root = dump(); print("quality texts:", texts(root), flush=True)
     for prov in ["4KHDHub", "HDHub4U", "NxSha", "MovieBox", "Torrent"]:
+        launch("Deadpool & Wolverine", 533535, sheet="quality")
+        time.sleep(25); dismiss()
         root = dump()
-        if provider_row(root, prov):
-            wait_playing("deadpool-" + prov.lower(), 45)
-            root = open_quality()
-            shot("deadpool-quality-after-" + prov.lower())
+        found = provider_row(root, prov)
+        if not found:
+            for _ in range(4):
+                adb("shell", "input", "swipe", "1200", "800", "1200", "350", "300")
+                time.sleep(1); root = dump()
+                if provider_row(root, prov):
+                    found = True; break
+        if found:
+            wait_playing("deadpool-" + prov.lower(), 40)
         else:
-            # scroll sheet
-            adb("shell", "input", "swipe", "1200", "800", "1200", "350", "300")
-            time.sleep(1)
-            root = dump()
-            shot("deadpool-quality-scroll-" + prov.lower())
-            if provider_row(root, prov):
-                wait_playing("deadpool-" + prov.lower(), 45)
-                root = open_quality()
-            else:
-                print("provider absent", prov, flush=True)
-    # Audio sheet
-    root = dump()
-    tap(1200, 540, 1.5)
-    root = dump()
-    if tap_text(root, "Audio", 2):
-        shot("deadpool-audio")
-        print("audio texts:", texts(dump()), flush=True)
-        adb("shell", "input", "keyevent", "4")
-        time.sleep(1)
+            print("provider absent", prov, "texts:", texts(root), flush=True)
+            shot("deadpool-absent-" + prov.lower())
+    launch("Deadpool & Wolverine", 533535, sheet="audio")
+    time.sleep(25); dismiss(); shot("deadpool-audio")
+    print("audio texts:", texts(dump()), flush=True)
 
     # Title 2: Dune Part Two
     launch("Dune: Part Two", 693134)
