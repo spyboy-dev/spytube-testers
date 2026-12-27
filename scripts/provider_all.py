@@ -64,7 +64,7 @@ def ensure_sheet(root=None):
     Controls auto-hide during a slow uiautomator dump, so tap the known
     quality-button position blind instead of trusting a stale dump."""
     if root is not None and "Video Quality" in texts(root): return root
-    for attempt in range(3):
+    for attempt in range(2):
         root=dump()
         if "Video Quality" in texts(root): return root
         tap(1200,540,0.8)
@@ -78,7 +78,7 @@ def scan_all():
     on-screen signature, not 'no new unique keys': duplicate mirrors
     must not stop the scan before lower rows (Dramachi 540p sorts near
     the bottom) are reached."""
-    seen=[]; keys=set(); last_sig=None; stale=0
+    seen=[]; keys=set(); last_sig=None; stale=0; empty=0
     for i in range(90):
         root=dump()
         if "Video Quality" not in texts(root): root=ensure_sheet(root)
@@ -88,7 +88,10 @@ def scan_all():
             if row_key(r) not in keys:
                 keys.add(row_key(r)); r=dict(r); r["swipe"]=i; seen.append(r)
         if not rs:
-            stale=0; last_sig=None; continue
+            empty+=1
+            if empty>=3: break
+            continue
+        empty=0
         stale=stale+1 if sig==last_sig else 0
         last_sig=sig
         if stale>=4: break
@@ -120,7 +123,7 @@ def find_best(rank,relaunch,passes=2):
             best=min(cands,key=lambda kr:kr[0])[1]
             want=row_key(best)
             relaunch()
-            last=None; stale=0
+            last=None; stale=0; empty=0
             for i in range(90):
                 root=dump()
                 if "Video Quality" not in texts(root): root=ensure_sheet(root)
@@ -128,7 +131,11 @@ def find_best(rank,relaunch,passes=2):
                 for r in rs:
                     if row_key(r)==want: return r,seen
                 sig=tuple(row_key(r) for r in rs)
-                if not rs: continue
+                if not rs:
+                    empty+=1
+                    if empty>=3: break
+                    continue
+                empty=0
                 stale=stale+1 if sig==last else 0
                 last=sig
                 if stale>=4: break
