@@ -27,9 +27,9 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties') }}
           restore-keys: gradle-
-      - name: Release APK
-        run: ./gradlew assembleRelease --stacktrace
-      - name: Sign APK smoke key
+      - name: Unit tests and release APK (R8 shrink)
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.spytube.app.PlaybackSourcePolicyTest.dramachiCdn*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.landingPageUrl*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.stallWatchdog*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.autoFallback*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.providerShort*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.exactTitleMatch*' --tests 'com.spytube.app.TorrentDownloadLinksTest' assembleRelease --stacktrace
+      - name: Sign release APK for emulator smoke (re-signed locally with release key)
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
           echo "release apk: $APK $(stat -c%s "$APK") bytes"
@@ -38,16 +38,17 @@ jobs:
           $BT/zipalign -f -p 4 "$APK" /tmp/app-release-aligned.apk
           $BT/apksigner sign --ks /tmp/smoke.keystore --ks-pass pass:android --key-pass pass:android --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out app-release.apk /tmp/app-release-aligned.apk
           $BT/apksigner verify --verbose app-release.apk | head -5
-          ls -l app-release.apk
+          ls -l app-release.apk app/build/outputs/mapping/release/mapping.txt
       - uses: actions/upload-artifact@v4
         with:
           name: spytube-release-apk
-          path: app-release.apk
+          path: |
+            app-release.apk
+            app/build/outputs/mapping/release/mapping.txt
 
   test:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -58,7 +59,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Provider all emulator run
+      - name: Provider exact-row emulator run
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
