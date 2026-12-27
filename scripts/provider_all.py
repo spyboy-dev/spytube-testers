@@ -60,20 +60,24 @@ def row_key(r): return (r["chip"],r["quality"],r["subtitle"])
 def scroll_down(): adb("shell","input","swipe","1200","780","1200","330","300"); time.sleep(1.2)
 def scroll_up(): adb("shell","input","swipe","1200","330","1200","780","300"); time.sleep(1.0)
 def ensure_sheet(root=None):
-    """Swipes can select a row and close the sheet; reopen Quality."""
+    """Swipes can select a row and close the sheet; reopen Quality.
+    Controls auto-hide during a slow uiautomator dump, so tap the known
+    quality-button position blind instead of trusting a stale dump."""
     if root is not None and "Video Quality" in texts(root): return root
-    root=dump()
-    if "Video Quality" in texts(root): return root
-    tap(1200,540,1.5); root=dump()
-    for t,d,x,y in nodes(root):
-        if t=="Quality" or (re.fullmatch(r"\d+p",t) and y>850):
-            tap(x,y,2.5); break
-    return dump()
+    for attempt in range(3):
+        root=dump()
+        if "Video Quality" in texts(root): return root
+        tap(1200,540,0.8)
+        tap(1251,1001,2.5)
+        root=dump()
+        if "Video Quality" in texts(root): return root
+    return root
 def scan_all():
-    """Scroll the whole sheet once, collecting every distinct row.
-    Termination is a repeated on-screen signature, not 'no new unique
-    keys': duplicate mirrors must not stop the scan before lower rows
-    (Dramachi 540p sorts near the bottom) are reached."""
+    """Scroll the whole sheet once, collecting every distinct row with
+    the swipe index where it first appeared. Termination is a repeated
+    on-screen signature, not 'no new unique keys': duplicate mirrors
+    must not stop the scan before lower rows (Dramachi 540p sorts near
+    the bottom) are reached."""
     seen=[]; keys=set(); last_sig=None; stale=0
     for i in range(90):
         root=dump()
@@ -81,7 +85,10 @@ def scan_all():
         rs=rows(root)
         sig=tuple(row_key(r) for r in rs)
         for r in rs:
-            if row_key(r) not in keys: keys.add(row_key(r)); seen.append(r)
+            if row_key(r) not in keys:
+                keys.add(row_key(r)); r=dict(r); r["swipe"]=i; seen.append(r)
+        if not rs:
+            stale=0; last_sig=None; continue
         stale=stale+1 if sig==last_sig else 0
         last_sig=sig
         if stale>=4: break
@@ -97,10 +104,12 @@ def scroll_top():
         last=sig
         if stale>=3: break
         scroll_up()
-def find_best(rank,passes=2):
-    """Rank every row in the sheet, then re-find the winner with fresh
-    coordinates. First-match scanning tapped whatever came first (e.g.
-    an English Torrent row) instead of the exact Hindi row."""
+def find_best(rank,relaunch,passes=2):
+    """Rank every row in the sheet, then relaunch fresh and scan down
+    to the winner with fresh coordinates. Scrolling back up closes the
+    centre sheet, so re-find from a fresh sheet at the top instead.
+    First-match scanning tapped whatever came first (e.g. an English
+    Torrent row) instead of the exact Hindi/Multi row."""
     seen=[]; seen_keys=set()
     for p in range(passes):
         for r in scan_all():
@@ -110,23 +119,23 @@ def find_best(rank,passes=2):
         if cands:
             best=min(cands,key=lambda kr:kr[0])[1]
             want=row_key(best)
-            for attempt in range(2):
-             scroll_top(); ensure_sheet()
-             last=None; stale=0
-             for i in range(90):
+            relaunch()
+            last=None; stale=0
+            for i in range(90):
                 root=dump()
                 if "Video Quality" not in texts(root): root=ensure_sheet(root)
                 rs=rows(root)
                 for r in rs:
                     if row_key(r)==want: return r,seen
                 sig=tuple(row_key(r) for r in rs)
+                if not rs: continue
                 stale=stale+1 if sig==last else 0
                 last=sig
                 if stale>=4: break
                 scroll_down()
             return None,seen
         if p+1<passes:
-            scroll_top(); time.sleep(20)  # late site-API fallback legs
+            relaunch(); time.sleep(5)  # late site-API fallback legs
     return None,seen
 def lang_rank(sub):
     s=sub.lower()
@@ -210,7 +219,7 @@ def wait_advance(name,seconds):
 def test(name,title,tmdb,tv,rank,providers,wait_s=70):
     launch(title,tmdb,tv,sheet="quality"); time.sleep(50); dismiss()
     shot(name+"-sheet")
-    row,seen=find_best(rank)
+    row,seen=find_best(rank,lambda: (launch(title,tmdb,tv,sheet="quality"),time.sleep(35),dismiss()))
     counts={}
     for r in seen: counts[r["chip"]]=counts.get(r["chip"],0)+1
     print(name,"seen counts",counts,"seen",seen[:30],flush=True)
