@@ -50,17 +50,21 @@ def rows(root):
 def scroll_down(): adb("shell","input","swipe","1200","780","1200","330","300"); time.sleep(1.2)
 def scroll_up(): adb("shell","input","swipe","1200","330","1200","780","300"); time.sleep(1.2)
 def find_row(pred,passes=2):
-    seen=[]
+    seen=[]; keys=set()
     for p in range(passes):
-        for i in range(28):
-            root=dump(); rs=rows(root)
+        stale=0
+        for i in range(70):
+            root=dump(); rs=rows(root); before=len(seen)
             for r in rs:
                 key=(r["chip"],r["quality"],r["subtitle"])
-                if key not in [(a["chip"],a["quality"],a["subtitle"]) for a in seen]: seen.append(r)
+                if key not in keys: keys.add(key); seen.append(r)
                 if pred(r): return r,seen
+            stale=stale+1 if len(seen)==before else 0
+            if stale>=5: break
             scroll_down()
-        for i in range(28): scroll_up()
-        time.sleep(15)
+        if p+1<passes:
+            for i in range(40): scroll_up()
+            time.sleep(15)
     return None,seen
 def parse_times(ts):
     vals=[]
@@ -80,7 +84,7 @@ def save_log(name):
     with open(os.path.join(OUT,name+"-log.txt"),"w") as f: f.write(txt)
     keys=[]
     for line in txt.splitlines():
-        if re.search(r'Playback error: code|Stall watchdog|Same-row|Dramachi sources|landing resolver|Scraper .*returned|Video size active|MovieBox h5 sources|Trying next|Unable|extractionFailed',line):
+        if re.search(r'Playback error: code|Stall watchdog|Same-row|Fresh re-resolve|Dramachi sources|landing resolver|Scraper .*returned|Video size active|MovieBox h5 sources|Trying next|Unable|extractionFailed',line):
             keys.append(line[18:][:320])
     return keys[-40:]
 def wait_advance(name,seconds):
