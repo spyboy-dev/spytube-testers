@@ -96,8 +96,8 @@ def test_provider(title,tmdb,tv,prov,chip=None):
     launch(title,tmdb,tv,sheet="quality")
     # wait sheet + sources
     found=None; seen=set()
-    for i in range(16):
-        time.sleep(2); dismiss(); root=dump(); ts=texts(root)
+    for i in range(30):
+        time.sleep(4); dismiss(); root=dump(); ts=texts(root)
         if not sheet_open(root):
             print(name,"sheet closed, reopening",ts[:10],flush=True)
             if not open_sheet(): continue
@@ -108,8 +108,7 @@ def test_provider(title,tmdb,tv,prov,chip=None):
         if found and i>=2: break
         if found and prov in ("NxSha","4KHDHub"): break
         # scroll list inside sheet: slow swipe up on rows
-        for _ in range(3):
-            adb("shell","input","swipe","1000","850","1000","320","350"); time.sleep(0.6)
+        adb("shell","input","swipe","1000","820","1000","420","450"); time.sleep(1.2)
     shot(name+"-sheet")
     if not found:
         log=save_log(name)
@@ -119,7 +118,7 @@ def test_provider(title,tmdb,tv,prov,chip=None):
     print(name,"tap row",x,y,"hindi",hindi,flush=True)
     adb("logcat","-c")
     tap(1000,y,2)  # row body, not chip
-    r=wait_play(name,50)
+    r=wait_play(name,60)
     log=save_log(name)
     r.update({"title":title,"provider":prov,"chip":chip,"hindi_row":hindi,"result":"tapped","counts":provider_counts(log)})
     RESULTS.append(r)
@@ -130,9 +129,7 @@ def main():
     for p in ["android.permission.POST_NOTIFICATIONS","android.permission.BLUETOOTH_CONNECT","android.permission.NEARBY_WIFI_DEVICES"]:
         adb("shell","pm","grant","com.spytube.app",p)
     # order: missing ones first
-    test_provider("Deadpool & Wolverine",533535,False,"HDHub4U")
     test_provider("Deadpool & Wolverine",533535,False,"Torrent")
-    test_provider("Squid Game",93405,True,"Dramachi",chip="MovieBox")
     save_log("final")
     with open(os.path.join(OUT,"results.json"),"w") as f: json.dump(RESULTS,f,indent=1)
     print("RESULTS",json.dumps(RESULTS),flush=True); print("done",flush=True)
