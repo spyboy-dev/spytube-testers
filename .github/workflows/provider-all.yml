@@ -28,7 +28,7 @@ jobs:
           key: gradle-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties') }}
           restore-keys: gradle-
       - name: Unit tests and release APK (R8 shrink)
-        run: ./gradlew :app:testDebugUnitTest --tests 'com.spytube.app.PlaybackSourcePolicyTest.dramachiCdn*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.landingPageUrl*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.stallWatchdog*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.autoFallback*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.providerShort*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.exactTitleMatch*' --tests 'com.spytube.app.TorrentDownloadLinksTest' assembleRelease --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --tests 'com.spytube.app.PlaybackSourcePolicyTest.dramachiCdn*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.landingPageUrl*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.stallWatchdog*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.autoFallback*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.expiredPresigned*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.providerShort*' --tests 'com.spytube.app.PlaybackSourcePolicyTest.exactTitleMatch*' --tests 'com.spytube.app.TorrentDownloadLinksTest' assembleRelease --stacktrace
       - name: Sign release APK for emulator smoke (re-signed locally with release key)
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
