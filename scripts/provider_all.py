@@ -36,36 +36,111 @@ def launch(title,tmdb,tv=False,sheet=None):
     if tv: cmd+=" --ez isTv true --ei season 1 --ei episode 1"
     if sheet: cmd+=" --es initialSheet "+sheet
     print(adb("shell",cmd),flush=True); time.sleep(3); dismiss()
+CHIPS=("MovieBox","NxSha","4KHDHub","HDHub4U","Stremio","Torrent","Dramachi")
 def rows(root):
     ns=nodes(root); out=[]
-    chips=[(t,x,y) for t,d,x,y in ns if t in ("MovieBox","NxSha","4KHDHub","HDHub4U","Stremio","Torrent","Dramachi")]
-    for chip,x,y in chips:
-        sub=""; qual=""
-        for t,d,xx,yy in ns:
-            if not t or t==chip: continue
-            if abs(yy-y)<45 and xx<x: sub=t
-            if 30 < (y-yy) < 110 and xx<1500: qual=t
-        out.append({"chip":chip,"quality":qual,"subtitle":sub,"x":x,"y":y})
+    for chip,x,y in [(t,x,y) for t,d,x,y in ns if t in CHIPS]:
+        # Quality line sits above the subtitle/chip line; pick the nearest
+        # quality-looking text above, never sheet headers or adjacent rows.
+        qual_c=[(y-yy,t) for t,d,xx,yy in ns
+                if re.match(r"^(2160|1440|1080|720|540|480|360|240)p\b",t)
+                and 25 < (y-yy) < 115 and xx < x]
+        qual=min(qual_c)[1] if qual_c else ""
+        # Subtitle shares the chip line, left of the chip; nearest by y wins.
+        sub_c=[(abs(yy-y),t) for t,d,xx,yy in ns
+               if t and t not in CHIPS and abs(yy-y)<45 and xx<x-120
+               and not re.match(r"^(2160|1440|1080|720|540|480|360|240)p\b",t)]
+        sub=min(sub_c)[1] if sub_c else ""
+        if qual:
+            # Tap the row body, not the chip/download-icon corner.
+            out.append({"chip":chip,"quality":qual,"subtitle":sub,
+                        "x":max(400,x-520),"y":y-32,"chip_x":x,"chip_y":y})
     return out
-def scroll_down(): adb("shell","input","swipe","1200","780","1200","330","300"); time.sleep(1.2)
-def scroll_up(): adb("shell","input","swipe","1200","330","1200","780","300"); time.sleep(1.2)
-def find_row(pred,passes=2):
-    seen=[]; keys=set()
+def row_key(r): return (r["chip"],r["quality"],r["subtitle"])
+def scroll_down(): adb("shell","input","swipe","1200","720","1200","470","350"); time.sleep(1.0)
+def scroll_up(): adb("shell","input","swipe","1200","470","1200","720","350"); time.sleep(0.7)
+def scan_all():
+    """Scroll the whole sheet once, collecting every distinct row.
+    Termination is a repeated on-screen signature, not 'no new unique
+    keys': duplicate mirrors must not stop the scan before lower rows
+    (Dramachi 540p sorts near the bottom) are reached."""
+    seen=[]; keys=set(); last_sig=None; stale=0
+    for i in range(90):
+        rs=rows(dump())
+        sig=tuple(row_key(r) for r in rs)
+        for r in rs:
+            if row_key(r) not in keys: keys.add(row_key(r)); seen.append(r)
+        stale=stale+1 if sig==last_sig else 0
+        last_sig=sig
+        if stale>=4: break
+        scroll_down()
+    return seen
+def scroll_top():
+    last=None; stale=0
+    for i in range(60):
+        sig=tuple(row_key(r) for r in rows(dump()))
+        stale=stale+1 if sig==last else 0
+        last=sig
+        if stale>=3: break
+        scroll_up()
+def find_best(rank,passes=2):
+    """Rank every row in the sheet, then re-find the winner with fresh
+    coordinates. First-match scanning tapped whatever came first (e.g.
+    an English Torrent row) instead of the exact Hindi row."""
+    seen=[]
     for p in range(passes):
-        stale=0
-        for i in range(70):
-            root=dump(); rs=rows(root); before=len(seen)
-            for r in rs:
-                key=(r["chip"],r["quality"],r["subtitle"])
-                if key not in keys: keys.add(key); seen.append(r)
-                if pred(r): return r,seen
-            stale=stale+1 if len(seen)==before else 0
-            if stale>=5: break
-            scroll_down()
+        seen=scan_all()
+        cands=[(rank(r),r) for r in seen]
+        cands=[(k,r) for k,r in cands if k is not None]
+        if cands:
+            best=min(cands,key=lambda kr:kr[0])[1]
+            want=row_key(best)
+            scroll_top()
+            last=None; stale=0
+            for i in range(90):
+                rs=rows(dump())
+                for r in rs:
+                    if row_key(r)==want: return r,seen
+                sig=tuple(row_key(r) for r in rs)
+                stale=stale+1 if sig==last else 0
+                last=sig
+                if stale>=4: break
+                scroll_down()
+            return None,seen
         if p+1<passes:
-            for i in range(40): scroll_up()
-            time.sleep(15)
+            scroll_top(); time.sleep(20)  # late site-API fallback legs
     return None,seen
+def lang_rank(sub):
+    s=sub.lower()
+    if "hindi" in s: return 0
+    if "multi" in s or "dual" in s: return 1
+    if "english" in s: return 2
+    return 3
+def rank_dramachi(r):
+    # Dramachi origin rows render with a MovieBox chip; exact row is
+    # chip MovieBox/Dramachi + 540p + Hindi subtitle. No other provider.
+    if r["chip"] not in ("MovieBox","Dramachi"): return None
+    if not re.match(r"^540p\b",r["quality"]): return None
+    if "hindi" not in r["subtitle"].lower(): return None
+    return (0 if r["chip"]=="Dramachi" else 1, lang_rank(r["subtitle"]))
+def rank_moviebox(r):
+    if r["chip"]!="MovieBox": return None
+    if not re.match(r"^480p\b",r["quality"]): return None
+    if "hindi" not in r["subtitle"].lower(): return None
+    return (0,)
+def rank_hdhub(r):
+    # Site-API hub rows are labelled 4KHDHub, direct rows HDHub4U.
+    # Prefer the exact HDHub4U Hindi row, then 4KHDHub Hindi.
+    if r["chip"] not in ("HDHub4U","4KHDHub"): return None
+    if "hindi" not in r["subtitle"].lower(): return None
+    h=re.match(r"^(\d+)p\b",r["quality"])
+    height=int(h.group(1)) if h else 0
+    return (0 if r["chip"]=="HDHub4U" else 1, abs(height-1080))
+def rank_torrent(r):
+    if r["chip"]!="Torrent": return None
+    if not re.match(r"^2160p\b",r["quality"]): return None
+    # Exact Hindi/Multi 2160 row first; English only if nothing else.
+    return (lang_rank(r["subtitle"]),)
 def parse_times(ts):
     vals=[]
     for t in ts:
@@ -84,9 +159,18 @@ def save_log(name):
     with open(os.path.join(OUT,name+"-log.txt"),"w") as f: f.write(txt)
     keys=[]
     for line in txt.splitlines():
-        if re.search(r'Playback error: code|Stall watchdog|Same-row|Fresh re-resolve|Dramachi sources|landing resolver|Scraper .*returned|Video size active|MovieBox h5 sources|Trying next|Unable|extractionFailed',line):
+        if re.search(r'Playback error: code|Stall watchdog|Same-row|Fresh re-resolve|Dramachi|landing resolver|Scraper .*returned|Video size active|MovieBox h5 sources|Trying next|Unable|extractionFailed|Position posMs|TorrentEngine|site-API|fallback',line):
             keys.append(line[18:][:320])
-    return keys[-40:]
+    return keys[-60:],txt
+def exact_advancing(txt,providers):
+    """Advancing proof for the tapped provider only, from Position logs.
+    UI position alone also advances when playback fell back elsewhere."""
+    pts=[]
+    for m in re.finditer(r'Position posMs=(\d+).*?playing=(\w+).*?provider=([A-Za-z0-9]+)',txt):
+        if m.group(3) in providers and m.group(2)=="true":
+            pts.append(int(m.group(1)))
+    if len(pts)<2: return False,pts
+    return max(pts)-min(pts)>3000,pts
 def wait_advance(name,seconds):
     ha=shot(name+"-a"); t0=texts(dump())
     err=""
@@ -99,43 +183,41 @@ def wait_advance(name,seconds):
     tap(1200,540,1.5); ts1=texts(dump()); hb=shot(name+"-b")
     time.sleep(12); tap(1200,540,1.0); ts2=texts(dump()); hc=shot(name+"-controls")
     p1=[v for t,v in parse_times(ts1) if v>=0]; p2=[v for t,v in parse_times(ts2) if v>=0]
-    # position is the smallest non-negative time that grows; duration is max
     pos1=min(p1) if p1 else None; pos2=min(p2) if p2 else None
     advancing=bool(pos1 is not None and pos2 is not None and pos2>pos1+3)
     return {"shot_a":ha,"shot_b":hb,"shot_controls":hc,"frame_changed":ha!=hb,
             "times_1":parse_times(ts1),"times_2":parse_times(ts2),
             "pos_1":pos1,"pos_2":pos2,"advancing":advancing,"error_text":err,
             "texts":ts2[:20]}
-def test(name,title,tmdb,tv,pred,wait_s=70):
-    launch(title,tmdb,tv,sheet="quality"); time.sleep(38); dismiss()
+def test(name,title,tmdb,tv,rank,providers,wait_s=70):
+    launch(title,tmdb,tv,sheet="quality"); time.sleep(50); dismiss()
     shot(name+"-sheet")
-    row,seen=find_row(pred)
+    row,seen=find_best(rank)
     counts={}
     for r in seen: counts[r["chip"]]=counts.get(r["chip"],0)+1
     print(name,"seen counts",counts,"seen",seen[:30],flush=True)
     if not row:
         shot(name+"-absent")
-        RESULTS.append({"test":name,"title":title,"result":"absent","counts":counts,"seen":seen,"log":save_log(name)})
+        keys,_=save_log(name)
+        RESULTS.append({"test":name,"title":title,"result":"absent","counts":counts,"seen":seen,"log":keys})
         return
     print(name,"tap row",row,flush=True); tap(row["x"],row["y"],3)
     r=wait_advance(name,wait_s)
-    r.update({"test":name,"title":title,"result":"tapped","row":row,"counts":counts,"log":save_log(name)})
+    keys,txt=save_log(name)
+    ex,pts=exact_advancing(txt,providers)
+    r.update({"test":name,"title":title,"result":"tapped","row":row,"counts":counts,
+              "exact_advancing":ex,"exact_positions_ms":pts[-12:],"log":keys})
     RESULTS.append(r)
-    print(name,"RESULT",json.dumps({k:r[k] for k in ("result","row","advancing","pos_1","pos_2","error_text")}),flush=True)
+    print(name,"RESULT",json.dumps({k:r[k] for k in ("result","row","advancing","exact_advancing","pos_1","pos_2","error_text")}),flush=True)
 def main():
     print(adb("root"),flush=True); time.sleep(2)
     print(adb("install","-r","app-release.apk",timeout=180),flush=True)
     for p in ["android.permission.POST_NOTIFICATIONS","android.permission.BLUETOOTH_CONNECT","android.permission.NEARBY_WIFI_DEVICES"]:
         adb("shell","pm","grant","com.spytube.app",p)
-    # Dramachi origin row: chip reads MovieBox, Hindi 540p subtitle.
-    test("squid-dramachi-hindi-540","Squid Game",93405,True,
-         lambda r: r["quality"].startswith("540") and "hindi" in r["subtitle"].lower(),70)
-    test("deadpool-moviebox-hindi-480","Deadpool & Wolverine",533535,False,
-         lambda r: r["chip"]=="MovieBox" and r["quality"].startswith("480") and "hindi" in r["subtitle"].lower(),70)
-    test("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,
-         lambda r: r["chip"]=="HDHub4U" and "hindi" in r["subtitle"].lower(),80)
-    test("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,
-         lambda r: r["chip"]=="Torrent" and "2160" in r["quality"],110)
+    test("squid-dramachi-hindi-540","Squid Game",93405,True,rank_dramachi,("Dramachi",),70)
+    test("deadpool-moviebox-hindi-480","Deadpool & Wolverine",533535,False,rank_moviebox,("MovieBox",),70)
+    test("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,rank_hdhub,("HDHub4U","4KHDHub"),80)
+    test("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),110)
     with open(os.path.join(OUT,"results.json"),"w") as f: json.dump(RESULTS,f,indent=1)
     print("RESULTS",json.dumps(RESULTS)[:4000],flush=True); print("done",flush=True)
 if __name__=="__main__": main()
