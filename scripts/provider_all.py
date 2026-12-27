@@ -57,8 +57,18 @@ def rows(root):
                         "x":max(400,x-520),"y":y-32,"chip_x":x,"chip_y":y})
     return out
 def row_key(r): return (r["chip"],r["quality"],r["subtitle"])
-def scroll_down(): adb("shell","input","swipe","1200","720","1200","470","350"); time.sleep(1.0)
-def scroll_up(): adb("shell","input","swipe","1200","470","1200","720","350"); time.sleep(0.7)
+def scroll_down(): adb("shell","input","swipe","1200","780","1200","330","300"); time.sleep(1.2)
+def scroll_up(): adb("shell","input","swipe","1200","330","1200","780","300"); time.sleep(1.0)
+def ensure_sheet(root=None):
+    """Swipes can select a row and close the sheet; reopen Quality."""
+    if root is not None and "Video Quality" in texts(root): return root
+    root=dump()
+    if "Video Quality" in texts(root): return root
+    tap(1200,540,1.5); root=dump()
+    for t,d,x,y in nodes(root):
+        if t=="Quality" or (re.fullmatch(r"\d+p",t) and y>850):
+            tap(x,y,2.5); break
+    return dump()
 def scan_all():
     """Scroll the whole sheet once, collecting every distinct row.
     Termination is a repeated on-screen signature, not 'no new unique
@@ -66,7 +76,9 @@ def scan_all():
     (Dramachi 540p sorts near the bottom) are reached."""
     seen=[]; keys=set(); last_sig=None; stale=0
     for i in range(90):
-        rs=rows(dump())
+        root=dump()
+        if "Video Quality" not in texts(root): root=ensure_sheet(root)
+        rs=rows(root)
         sig=tuple(row_key(r) for r in rs)
         for r in rs:
             if row_key(r) not in keys: keys.add(row_key(r)); seen.append(r)
@@ -78,7 +90,9 @@ def scan_all():
 def scroll_top():
     last=None; stale=0
     for i in range(60):
-        sig=tuple(row_key(r) for r in rows(dump()))
+        root=dump()
+        if "Video Quality" not in texts(root): root=ensure_sheet(root)
+        sig=tuple(row_key(r) for r in rows(root))
         stale=stale+1 if sig==last else 0
         last=sig
         if stale>=3: break
@@ -87,18 +101,22 @@ def find_best(rank,passes=2):
     """Rank every row in the sheet, then re-find the winner with fresh
     coordinates. First-match scanning tapped whatever came first (e.g.
     an English Torrent row) instead of the exact Hindi row."""
-    seen=[]
+    seen=[]; seen_keys=set()
     for p in range(passes):
-        seen=scan_all()
+        for r in scan_all():
+            if row_key(r) not in seen_keys: seen_keys.add(row_key(r)); seen.append(r)
         cands=[(rank(r),r) for r in seen]
         cands=[(k,r) for k,r in cands if k is not None]
         if cands:
             best=min(cands,key=lambda kr:kr[0])[1]
             want=row_key(best)
-            scroll_top()
-            last=None; stale=0
-            for i in range(90):
-                rs=rows(dump())
+            for attempt in range(2):
+             scroll_top(); ensure_sheet()
+             last=None; stale=0
+             for i in range(90):
+                root=dump()
+                if "Video Quality" not in texts(root): root=ensure_sheet(root)
+                rs=rows(root)
                 for r in rs:
                     if row_key(r)==want: return r,seen
                 sig=tuple(row_key(r) for r in rs)
@@ -201,7 +219,7 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
         keys,_=save_log(name)
         RESULTS.append({"test":name,"title":title,"result":"absent","counts":counts,"seen":seen,"log":keys})
         return
-    print(name,"tap row",row,flush=True); tap(row["x"],row["y"],3)
+    print(name,"tap row",row,flush=True); adb("logcat","-c"); tap(row["x"],row["y"],3)
     r=wait_advance(name,wait_s)
     keys,txt=save_log(name)
     ex,pts=exact_advancing(txt,providers)
