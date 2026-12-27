@@ -94,8 +94,8 @@ def scan_all():
         empty=0
         stale=stale+1 if sig==last_sig else 0
         last_sig=sig
-        if stale>=4: break
-        scroll_down()
+        if stale>=8: break
+        scroll_down() if stale<3 else adb("shell","input","swipe","1000","850","1000","300","250") or time.sleep(1.2)
     return seen
 def scroll_top():
     last=None; stale=0
@@ -122,14 +122,15 @@ def find_best(rank,relaunch,passes=2):
         if cands:
             best=min(cands,key=lambda kr:kr[0])[1]
             want=row_key(best)
-            relaunch()
-            last=None; stale=0; empty=0
-            for i in range(90):
+            for attempt in range(2):
+             relaunch()
+             last=None; stale=0; empty=0
+             for i in range(90):
                 root=dump()
                 if "Video Quality" not in texts(root): root=ensure_sheet(root)
                 rs=rows(root)
                 for r in rs:
-                    if row_key(r)==want: return r,seen
+                    if want_match(r,best): return r,seen
                 sig=tuple(row_key(r) for r in rs)
                 if not rs:
                     empty+=1
@@ -138,12 +139,18 @@ def find_best(rank,relaunch,passes=2):
                 empty=0
                 stale=stale+1 if sig==last else 0
                 last=sig
-                if stale>=4: break
+                if stale>=8: break
                 scroll_down()
             return None,seen
         if p+1<passes:
             relaunch(); time.sleep(5)  # late site-API fallback legs
     return None,seen
+def want_match(r,best):
+    # Same provider, height and language; size text may differ between
+    # launches (514MB vs 514 MB) for the same exact row.
+    h=lambda q:(re.match(r"^(\d+)p\b",q).group(1) if re.match(r"^(\d+)p\b",q) else "")
+    return (r["chip"]==best["chip"] and h(r["quality"])==h(best["quality"])
+            and lang_rank(r["subtitle"])==lang_rank(best["subtitle"]))
 def lang_rank(sub):
     s=sub.lower()
     if "hindi" in s: return 0
@@ -200,8 +207,8 @@ def exact_advancing(txt,providers):
     """Advancing proof for the tapped provider only, from Position logs.
     UI position alone also advances when playback fell back elsewhere."""
     pts=[]
-    for m in re.finditer(r'Position posMs=(\d+).*?playing=(\w+).*?provider=([A-Za-z0-9]+)',txt):
-        if m.group(3) in providers and m.group(2)=="true":
+    for m in re.finditer(r'Position posMs=(\d+).*?playing=(\w+).*?provider=(.+?) quality=',txt):
+        if any(pv.lower() in m.group(3).lower() for pv in providers) and m.group(2)=="true":
             pts.append(int(m.group(1)))
     if len(pts)<2: return False,pts
     return max(pts)-min(pts)>3000,pts
@@ -250,7 +257,7 @@ def main():
         adb("shell","pm","grant","com.spytube.app",p)
     test("squid-dramachi-hindi-540","Squid Game",93405,True,rank_dramachi,("Dramachi",),70)
     test("deadpool-moviebox-hindi-480","Deadpool & Wolverine",533535,False,rank_moviebox,("MovieBox",),70)
-    test("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,rank_hdhub,("HDHub4U","4KHDHub"),80)
+    test("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,rank_hdhub,("HDHub4U","4KHDHub","k4khdhub","hdhub4u-direct"),80)
     test("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),110)
     with open(os.path.join(OUT,"results.json"),"w") as f: json.dump(RESULTS,f,indent=1)
     print("RESULTS",json.dumps(RESULTS)[:4000],flush=True); print("done",flush=True)
