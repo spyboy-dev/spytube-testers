@@ -44,6 +44,7 @@ def open_sheet(name,needles):
     adb("shell","input","keyevent","4"); time.sleep(1.5); return ok
 def main():
     print(adb("shell","getprop","ro.build.version.sdk"),flush=True)
+    print(adb("root"),flush=True); time.sleep(3); adb("wait-for-device")
     for p in ["android.permission.POST_NOTIFICATIONS","android.permission.BLUETOOTH_CONNECT","android.permission.NEARBY_WIFI_DEVICES"]:
         adb("shell","pm","grant","com.spytube.app",p)
     adb("shell","mkdir","-p","/sdcard/Android/data/com.spytube.app/files")
