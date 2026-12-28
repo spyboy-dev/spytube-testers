@@ -321,9 +321,12 @@ def candidate_rows(rows):
         [r for r in pool if r["provider"] == "MovieBox"
          and r["quality_rank"] in (360, 480)],
         key=lambda r: r["size_bytes"])
-    rest = sorted([r for r in pool if r not in moviebox_low],
-                  key=lambda r: r["size_bytes"])
-    return moviebox_low + rest
+    rest = [r for r in pool if r not in moviebox_low]
+    direct = sorted([r for r in rest if r["provider"] != "NxSha"],
+                    key=lambda r: r["size_bytes"])
+    nxsha = sorted([r for r in rest if r["provider"] == "NxSha"],
+                   key=lambda r: r["size_bytes"])
+    return moviebox_low + direct + nxsha
 
 
 # ---------------------------------------------------------------- proof
@@ -623,10 +626,10 @@ def poll_completion(chosen, before_files, deadline):
             }
             shot("offline-final")
             return True, "completed"
-        if error_log and not temp_files and not final_files and \
+        if error_log and not final_files and \
                 time.time() - last_growth > 120:
             shot("download-error")
-            return False, (f"download error, no file progress 120s: "
+            return False, (f"download error, no growth for 120s after {total} bytes: "
                            f"{error_log[-1]}; files={new_files}")
         if elapsed > 90 and not new_files and not enqueued:
             root = dump_ui()
@@ -712,16 +715,11 @@ def main():
         save()
         print(f"attempt {idx + 1}: {result['chosen_row']}", flush=True)
         if not sheet_open:
-            # Back on detail (or Offline): return to detail, reopen sheet
-            # (provider search is cached in-app for 10 minutes).
-            for _ in range(4):
-                root = dump_ui()
-                if find(root, "Download") and \
-                        any("Deadpool" in x for x in texts(root)):
-                    break
-                adb("shell", "input", "keyevent", "4")
-                time.sleep(2)
-            root, err = open_sheet(dump_ui())
+            # Re-enter through search -> detail -> sheet. Blind back
+            # presses from Offline exit to the launcher (run 52269783335).
+            root, err = open_deadpool_detail()
+            if not err:
+                root, err = open_sheet(root)
             if err:
                 result["attempts"].append(
                     {"row": row_key(chosen), "outcome": f"reopen: {err}"})
