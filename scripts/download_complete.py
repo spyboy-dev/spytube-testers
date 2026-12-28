@@ -365,6 +365,17 @@ def open_deadpool_detail():
     time.sleep(8)
     root = shot("launch")
     root = dismiss_dialogs(root)
+    # Emulator DNS can lag boot (run 52263496629: home/search both
+    # "Couldn't load", NetworkMonitor UnknownHost at start). Retry
+    # until content loads instead of failing on a cold network.
+    for _ in range(15):
+        if not any("Couldn't load" in x for x in texts(root)):
+            break
+        if not tap_text(root, "Retry"):
+            time.sleep(5)
+        else:
+            time.sleep(8)
+        root = dump_ui()
     root = shot("home")
     root = expand_navbar(root)
     w, h = screen_size()
@@ -376,7 +387,20 @@ def open_deadpool_detail():
         tap(w // 2, int(h * 0.12), wait=1)
     time.sleep(1)
     adb("shell", "input", "text", "Deadpool")
-    time.sleep(6)
+    root = None
+    for attempt in range(12):
+        time.sleep(6)
+        root = dump_ui()
+        t = texts(root)
+        if any("Deadpool & Wolverine" in x for x in t):
+            break
+        if any("Couldn't load" in x for x in t):
+            if tap_text(root, "Retry"):
+                continue
+            # No Retry node on search error: clear and retype.
+            if tap_text(root, "Clear search"):
+                time.sleep(1)
+                adb("shell", "input", "text", "Deadpool")
     root = shot("search-results")
     tapped = False
     for n in nodes(root):
@@ -508,9 +532,10 @@ def goto_offline():
 
 def main():
     ver = adb("shell", "dumpsys", "package", PKG).stdout
-    m = re.search(r"versionName=(\S+).*?versionCode=(\d+)", ver, re.S)
-    result["app_version"] = (f"{m.group(1)} code {m.group(2)}"
-                             if m else "unknown")
+    vn = re.search(r"versionName=(\S+)", ver)
+    vc = re.search(r"versionCode=(\d+)", ver)
+    result["app_version"] = (f"{vn.group(1)} code {vc.group(1)}"
+                             if vn and vc else "unknown")
     save()
     print("app:", result["app_version"], flush=True)
 
