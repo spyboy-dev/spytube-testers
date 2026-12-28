@@ -170,6 +170,15 @@ def open_quality():
                 x=int(sum(b[0] for b in box)/4/2)+500; y=int(sum(b[1] for b in box)/4/2)+900
                 print("tap Quality label",x,y,flush=True); tap(x,y,2.5); return True
         time.sleep(1)
+    # Fixed-coord fallback (TV label x~1025, movie x~1255), verified
+    # by sheet OCR; wrong sheet (Episodes/Audio) backs out.
+    for x in (1025,1255):
+        tap(1200,540,0.5); tap(x,985,2.5)
+        rs,items=ocr_rows(sheet_shot("controls"))
+        ts=[n["t"] for n in items]
+        print("quality fallback",x,ts[:6],flush=True)
+        if "Video Quality" in ts: return True
+        adb("shell","input","keyevent","4"); time.sleep(1.5)
     return False
 def ocr_sheet(name):
     """Screenshot + OCR rows; tap Wait on ANR dialog, reopen Quality
