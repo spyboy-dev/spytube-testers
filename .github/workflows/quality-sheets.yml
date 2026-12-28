@@ -69,7 +69,6 @@ jobs:
             adb install -r app-release.apk
             adb shell settings put system accelerometer_rotation 0
             adb shell settings put system user_rotation 0
-            python3 scripts/explore.py results/quality-sheets-download pixel7-a34 download-only || true
             adb shell settings put system user_rotation 1
             python3 scripts/quality_sheets.py results/quality-sheets
       - uses: actions/upload-artifact@v4
