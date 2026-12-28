@@ -1,0 +1,80 @@
+name: quality-sheets
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or SHA of gitlab.com/spyboi/spytube to test
+        default: main
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone SPYTube from GitLab
+        run: |
+          git clone https://gitlab.com/spyboi/spytube.git .
+          git checkout ${{ inputs.ref }}
+          git log -1 --oneline
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle', '**/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+      - name: Release APK
+        run: ./gradlew assembleRelease --stacktrace
+      - name: Sign release APK for emulator smoke
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          keytool -genkeypair -keystore /tmp/smoke.keystore -storepass android -keypass android -alias smoke -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Smoke" >/dev/null 2>&1
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          $BT/zipalign -f -p 4 "$APK" /tmp/app-release-aligned.apk
+          $BT/apksigner sign --ks /tmp/smoke.keystore --ks-pass pass:android --key-pass pass:android --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out app-release.apk /tmp/app-release-aligned.apk
+          ls -l app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spytube-release-apk
+          path: app-release.apk
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spytube-release-apk
+      - name: Enable KVM and make colorful video
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ffmpeg -y -f lavfi -i "testsrc2=duration=180:size=1920x1080:rate=30" -vf "hue=h='t*40':s=1.4,eq=saturation=1.6" -c:v libx264 -pix_fmt yuv420p -preset veryfast /tmp/color.mp4
+          ls -l /tmp/color.mp4
+      - name: Quality sheets API34 emulator run
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          profile: pixel_6
+          arch: x86_64
+          disable-linux-hw-accel: false
+          disable-animations: true
+          emulator-options: -no-window -gpu angle_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-boot-timeout: 600
+          script: |
+            adb install -r app-release.apk
+            adb shell settings put system accelerometer_rotation 0
+            adb shell settings put system user_rotation 0
+            python3 scripts/explore.py results/quality-sheets-download pixel7-a34 download-only || true
+            adb shell settings put system user_rotation 1
+            python3 scripts/quality_sheets.py results/quality-sheets
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-quality-sheets
+          path: |
+            results/quality-sheets
+            results/quality-sheets-download
