@@ -17,7 +17,7 @@ def dump():
     file made the scan see the early-source list forever. Delete both
     copies first and require a success marker + a pulled file."""
     local=os.path.join(OUT,"ui.xml")
-    for attempt in range(4):
+    for attempt in range(1):
         adb("shell","rm","-f","/sdcard/ui.xml")
         if os.path.exists(local): os.remove(local)
         out=adb("shell","uiautomator","dump","/sdcard/ui.xml",timeout=60)
@@ -103,6 +103,65 @@ def rows(root):
         out.append({"chip":chip["t"],"quality":q["t"],"subtitle":sub,
                     "x":q["x1"]+70,"y":tap_y,"chip_x":chip["x"],"chip_y":chip["y"]})
     return out
+# --- OCR scan -------------------------------------------------------------
+# uiautomator dump returns "null root node" / stale trees while the sheet
+# is open over playing video (app main thread saturated, ANR on input), so
+# the sheet is read from screenshots instead. Screencap always works.
+_OCR=None
+def ocr_items(png):
+    global _OCR
+    if _OCR is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _OCR=RapidOCR()
+    from PIL import Image
+    im=Image.open(png).convert("RGB")
+    crop=im.crop((750,100,1680,980)); crop.save("/tmp/sheet-crop.png")
+    res,_=_OCR("/tmp/sheet-crop.png")
+    out=[]
+    for box,t,c in res or []:
+        xs=[b[0]+750 for b in box]; ys=[b[1]+100 for b in box]
+        out.append({"t":t.strip(),"x":int(sum(xs)/4),"y":int(sum(ys)/4),
+                    "x1":int(min(xs)),"y1":int(min(ys))})
+    return out
+CHIP_OCR={c.lower():c for c in CHIPS}
+CHIP_OCR.update({"4khdhub":"4KHDHub","hdhub4u":"HDHub4U","moviebox":"MovieBox",
+                 "dramachi":"Dramachi","torrent":"Torrent","nxsha":"NxSha"})
+def ocr_rows(png):
+    items=ocr_items(png); out=[]; used=set()
+    quals=sorted([n for n in items if QUAL_RE.match(n["t"])],key=lambda n:n["y"])
+    chips=[n for n in items if n["t"].lower() in CHIP_OCR]
+    subs=[n for n in items if n["t"].lower() not in CHIP_OCR
+          and not QUAL_RE.match(n["t"]) and n["t"] not in ("Video Quality","Auto")
+          and not n["t"].startswith("Max Quality")]
+    for q in quals:
+        cand=[(abs(c["y"]-q["y"]),i,c) for i,c in enumerate(chips)
+              if i not in used and abs(c["y"]-q["y"])<34 and c["x"]>q["x"]]
+        if not cand: continue
+        _,ci,chip=min(cand); used.add(ci)
+        sub_c=[(abs(su["y"]-q["y"]-55),su) for su in subs
+               if 18<su["y"]-q["y"]<105 and su["x1"]<1000]
+        sub=min(sub_c)[1]["t"] if sub_c else ""
+        out.append({"chip":CHIP_OCR[chip["t"].lower()],"quality":q["t"],
+                    "subtitle":sub,"x":934,"y":q["y"]+28,
+                    "chip_x":chip["x"],"chip_y":chip["y"]})
+    return out,items
+def sheet_shot(name):
+    adb("shell","screencap","-p","/sdcard/shot.png")
+    local=os.path.join(OUT,name+".png"); adb("pull","/sdcard/shot.png",local)
+    return local
+def ocr_sheet(name):
+    """Screenshot + OCR rows; reopen Quality sheet if it closed.
+    Returns (rows, items) or (None, items) when app is gone."""
+    for attempt in range(3):
+        png=sheet_shot(name)
+        rs,items=ocr_rows(png)
+        ts=[n["t"] for n in items]
+        if "Video Quality" in ts: return rs,items
+        if "Gallery" in ts: return None,items
+        print("sheet closed, reopening; ocr",ts[:8],flush=True)
+        tap(1200,540,0.8); tap(1251,1001,2.5)
+    return rs,items
+
 def row_key(r): return (r["chip"],r["quality"],r["subtitle"])
 def scroll_down(): adb("shell","input","swipe","1200","780","1200","330","300"); time.sleep(1.2)
 def scroll_up(): adb("shell","input","swipe","1200","330","1200","780","300"); time.sleep(1.0)
@@ -120,24 +179,12 @@ def ensure_sheet(root=None):
         root=dump()
         if "Video Quality" in texts(root): return root
     return root
-def scan_all():
-    """Scroll the whole sheet once, collecting every distinct row.
-    Termination is a repeated on-screen signature from fresh dumps;
-    failed dumps retry in place and never count as stale/empty."""
-    seen=[]; keys=set(); last_sig=None; stale=0; empty=0; nodump=0
-    for i in range(120):
-        root=dump()
-        if root is None:
-            nodump+=1; print("scan",i,"no fresh dump",nodump,flush=True)
-            if nodump>=8: break
-            time.sleep(3); continue
-        nodump=0
-        if "Video Quality" not in texts(root): root=ensure_sheet(root)
-        if root is None or "Video Quality" not in texts(root):
-            empty+=1; print("scan",i,"sheet absent",texts(root)[:6],flush=True)
-            if empty>=3: break
-            continue
-        rs=rows(root)
+def scan_all(label="scan"):
+    seen=[]; keys=set(); last_sig=None; stale=0; empty=0
+    for i in range(60):
+        rs,items=ocr_sheet(f"{label}-{i}")
+        if rs is None:
+            print("scan",i,"app gone (launcher)",flush=True); break
         sig=tuple(row_key(r) for r in rs)
         print("scan",i,"rows",sig,flush=True)
         for r in rs:
@@ -146,12 +193,12 @@ def scan_all():
         if not rs:
             empty+=1
             if empty>=3: break
-            continue
-        empty=0
-        stale=stale+1 if sig==last_sig else 0
-        last_sig=sig
-        if stale>=6: break
-        scroll_down() if stale<3 else adb("shell","input","swipe","1000","850","1000","300","250") or time.sleep(1.2)
+        else:
+            empty=0
+            stale=stale+1 if sig==last_sig else 0
+            last_sig=sig
+            if stale>=4: break
+        scroll_down()
     return seen
 def scroll_top():
     last=None; stale=0
@@ -163,52 +210,33 @@ def scroll_top():
         last=sig
         if stale>=3: break
         scroll_up()
-def find_best(rank,relaunch,passes=2):
-    """Rank every row in the sheet, then relaunch fresh and scan down
-    to the winner with fresh coordinates. Scrolling back up closes the
-    centre sheet, so re-find from a fresh sheet at the top instead.
-    First-match scanning tapped whatever came first (e.g. an English
-    Torrent row) instead of the exact Hindi/Multi row."""
+def find_best(rank,relaunch,label="scan",passes=2):
     seen=[]; seen_keys=set()
     for p in range(passes):
-        for r in scan_all():
+        for r in scan_all(label):
             if row_key(r) not in seen_keys: seen_keys.add(row_key(r)); seen.append(r)
         cands=[(rank(r),r) for r in seen]
         cands=[(k,r) for k,r in cands if k is not None]
         if cands:
             best=min(cands,key=lambda kr:kr[0])[1]
-            want=row_key(best)
+            print("best",best,flush=True)
             for attempt in range(2):
-             relaunch()
-             last=None; stale=0; empty=0
-             for i in range(120):
-                root=dump()
-                if root is None:
-                    empty+=1
-                    if empty>=8: break
-                    time.sleep(3); continue
-                if "Video Quality" not in texts(root): root=ensure_sheet(root)
-                if root is None or "Video Quality" not in texts(root):
-                    empty+=1
-                    if empty>=3: break
-                    continue
-                rs=rows(root)
-                print("refind",i,tuple(row_key(r) for r in rs),flush=True)
-                for r in rs:
-                    if want_match(r,best): return r,seen
-                sig=tuple(row_key(r) for r in rs)
-                if not rs:
-                    empty+=1
-                    if empty>=3: break
-                    continue
-                empty=0
-                stale=stale+1 if sig==last else 0
-                last=sig
-                if stale>=8: break
-                scroll_down()
+                relaunch()
+                stale=0; last_sig=None
+                for i in range(60):
+                    rs,items=ocr_sheet(f"{label}-refind{i}")
+                    if rs is None: break
+                    print("refind",i,tuple(row_key(r) for r in rs),flush=True)
+                    for r in rs:
+                        if want_match(r,best): return r,seen
+                    sig=tuple(row_key(r) for r in rs)
+                    stale=stale+1 if sig==last_sig else 0
+                    last_sig=sig
+                    if stale>=4: break
+                    scroll_down()
             return None,seen
         if p+1<passes:
-            relaunch(); time.sleep(5)  # late site-API fallback legs
+            relaunch(); time.sleep(5)
     return None,seen
 def want_match(r,best):
     # Same provider, height and language; size text may differ between
@@ -278,35 +306,27 @@ def exact_advancing(txt,providers):
     if len(pts)<2: return False,pts
     return max(pts)-min(pts)>3000,pts
 def wait_advance(name,seconds):
-    # Resume only if the tapped row stayed paused (Play affordance shown);
-    # selecting a row normally auto-plays and a blind toggle would pause it.
-    root=dump()
-    if any(d=="Play" for t,d,x,y in nodes(root)):
-        print(name,"resuming paused playback",flush=True)
-        adb("shell","input","keyevent","85"); time.sleep(2)
-    ha=shot(name+"-a"); t0=texts(dump())
+    ha=shot(name+"-a")
     err=""
     steps=max(1,seconds//10)
     for i in range(steps):
-        time.sleep(10); dismiss(); ts=texts(dump())
-        print(name,"poll",parse_times(ts),ts[:10],flush=True)
-        low=" ".join(ts).lower()
-        if "unable to load" in low: err="Unable to load video"
-    tap(1200,540,1.5); ts1=texts(dump()); hb=shot(name+"-b")
-    time.sleep(12); tap(1200,540,1.0); ts2=texts(dump()); hc=shot(name+"-controls")
-    p1=[v for t,v in parse_times(ts1) if v>=0]; p2=[v for t,v in parse_times(ts2) if v>=0]
-    pos1=min(p1) if p1 else None; pos2=min(p2) if p2 else None
-    advancing=bool(pos1 is not None and pos2 is not None and pos2>pos1+3)
-    return {"shot_a":ha,"shot_b":hb,"shot_controls":hc,"frame_changed":ha!=hb,
-            "times_1":parse_times(ts1),"times_2":parse_times(ts2),
-            "pos_1":pos1,"pos_2":pos2,"advancing":advancing,"error_text":err,
-            "texts":ts2[:20]}
+        time.sleep(10)
+        png=sheet_shot(name+"-poll")
+        items=ocr_items(png); ts=[n["t"] for n in items]
+        print(name,"poll",ts[:10],flush=True)
+        if any("isn't responding" in t or "isnt responding" in t for t in ts):
+            wait=[n for n in items if n["t"]=="Wait"]
+            if wait: tap(wait[0]["x"],wait[0]["y"],2)
+            err="ANR dialog (tapped Wait)"
+        if any("Unable to load" in t for t in ts): err="Unable to load video"
+    hb=shot(name+"-b")
+    return {"shot_a":ha,"shot_b":hb,"frame_changed":ha!=hb,
+            "times_1":[],"times_2":[],"pos_1":None,"pos_2":None,
+            "advancing":False,"error_text":err,"texts":[]}
 def test(name,title,tmdb,tv,rank,providers,wait_s=70):
     launch(title,tmdb,tv,sheet="quality"); time.sleep(50); dismiss()
     shot(name+"-sheet")
-    # Pause so uiautomator can reach idle state for fresh dumps.
-    adb("shell","input","keyevent","85"); time.sleep(2)
-    row,seen=find_best(rank,lambda: (launch(title,tmdb,tv,sheet="quality"),time.sleep(35),dismiss(),adb("shell","input","keyevent","85"),time.sleep(2)))
+    row,seen=find_best(rank,lambda: (launch(title,tmdb,tv,sheet="quality"),time.sleep(35)),label=name)
     counts={}
     for r in seen: counts[r["chip"]]=counts.get(r["chip"],0)+1
     print(name,"seen counts",counts,"seen",seen[:30],flush=True)
