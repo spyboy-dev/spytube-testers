@@ -115,11 +115,11 @@ def ocr_items(png):
         _OCR=RapidOCR()
     from PIL import Image
     im=Image.open(png).convert("RGB")
-    crop=im.crop((750,100,1680,980)); crop.save("/tmp/sheet-crop.png")
+    crop=im.crop((500,100,1900,980)); crop.save("/tmp/sheet-crop.png")
     res,_=_OCR("/tmp/sheet-crop.png")
     out=[]
     for box,t,c in res or []:
-        xs=[b[0]+750 for b in box]; ys=[b[1]+100 for b in box]
+        xs=[b[0]+500 for b in box]; ys=[b[1]+100 for b in box]
         out.append({"t":t.strip(),"x":int(sum(xs)/4),"y":int(sum(ys)/4),
                     "x1":int(min(xs)),"y1":int(min(ys))})
     return out
@@ -150,20 +150,36 @@ def sheet_shot(name):
     local=os.path.join(OUT,name+".png"); adb("pull","/sdcard/shot.png",local)
     return local
 def ocr_sheet(name):
-    """Screenshot + OCR rows; reopen Quality sheet if it closed.
-    Returns (rows, items) or (None, items) when app is gone."""
-    for attempt in range(3):
+    """Screenshot + OCR rows; tap Wait on ANR dialog, reopen Quality
+    sheet if it closed. (None, items) when app is gone."""
+    rs,items=[],[]
+    for attempt in range(4):
         png=sheet_shot(name)
         rs,items=ocr_rows(png)
         ts=[n["t"] for n in items]
+        # shrink artifact: keep cropped jpg, drop full png
+        try:
+            from PIL import Image
+            Image.open(png).convert("RGB").crop((500,100,1900,980)).save(
+                os.path.join(OUT,name+".jpg"),quality=72)
+            os.remove(png)
+        except Exception: pass
+        if any("responding" in t for t in ts):
+            wait=[n for n in items if n["t"]=="Wait"]
+            print("ANR dialog, tapping Wait",wait,flush=True)
+            if wait: tap(wait[0]["x"],wait[0]["y"],4)
+            else: tap(800,700,4)
+            continue
         if "Video Quality" in ts: return rs,items
         if "Gallery" in ts: return None,items
         print("sheet closed, reopening; ocr",ts[:8],flush=True)
-        tap(1200,540,0.8); tap(1251,1001,2.5)
+        tap(1200,540,0.8); tap(1153,1001,2.5)
     return rs,items
 
-def row_key(r): return (r["chip"],r["quality"],r["subtitle"])
-def scroll_down(): adb("shell","input","swipe","1200","780","1200","330","300"); time.sleep(1.2)
+def row_key(r):
+    norm=lambda t: re.sub(r"[^a-z0-9]","",t.lower())
+    return (r["chip"],norm(r["quality"]),norm(r["subtitle"])[:28])
+def scroll_down(): adb("shell","input","swipe","1000","820","1000","300","200"); time.sleep(1.2)
 def scroll_up(): adb("shell","input","swipe","1200","330","1200","780","300"); time.sleep(1.0)
 def ensure_sheet(root=None):
     """Swipes can select a row and close the sheet; reopen Quality.
@@ -324,9 +340,16 @@ def wait_advance(name,seconds):
             "times_1":[],"times_2":[],"pos_1":None,"pos_2":None,
             "advancing":False,"error_text":err,"texts":[]}
 def test(name,title,tmdb,tv,rank,providers,wait_s=70):
-    launch(title,tmdb,tv,sheet="quality"); time.sleep(50); dismiss()
+    launch(title,tmdb,tv); time.sleep(45)
+    tap(1200,540,1.0); tap(1200,540,2.0)  # controls, then pause
+    shot(name+"-paused")
+    tap(1200,540,0.8); tap(1153,1001,2.5)  # controls, quality sheet
     shot(name+"-sheet")
-    row,seen=find_best(rank,lambda: (launch(title,tmdb,tv,sheet="quality"),time.sleep(35)),label=name)
+    def relaunch():
+        launch(title,tmdb,tv); time.sleep(40)
+        tap(1200,540,1.0); tap(1200,540,2.0)
+        tap(1200,540,0.8); tap(1153,1001,2.5)
+    row,seen=find_best(rank,relaunch,label=name)
     counts={}
     for r in seen: counts[r["chip"]]=counts.get(r["chip"],0)+1
     print(name,"seen counts",counts,"seen",seen[:30],flush=True)
@@ -335,8 +358,20 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
         keys,_=save_log(name)
         RESULTS.append({"test":name,"title":title,"result":"absent","counts":counts,"seen":seen,"log":keys})
         return
-    print(name,"tap row",row,flush=True); adb("logcat","-c"); tap(row["x"],row["y"],3)
-    shot(name+"-tapped")
+    print(name,"tap row",row,flush=True); adb("logcat","-c")
+    for attempt in range(3):
+        tap(row["x"],row["y"],3); shot(name+"-tapped")
+        rs,items=ocr_rows(sheet_shot(name+"-aftertap"))
+        ts=[n["t"] for n in items]
+        if any("responding" in t for t in ts):
+            wait=[n for n in items if n["t"]=="Wait"]
+            if wait: tap(wait[0]["x"],wait[0]["y"],4)
+            continue
+        if "Video Quality" not in ts: break
+        print(name,"sheet still open after tap, retry",attempt,flush=True)
+        # refresh row coords if still visible
+        for r in rs:
+            if want_match(r,row): row=r; break
     r=wait_advance(name,wait_s)
     keys,txt=save_log(name)
     ex,pts=exact_advancing(txt,providers)
