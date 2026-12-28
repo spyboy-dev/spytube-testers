@@ -454,7 +454,7 @@ def open_sheet(root):
     dl.sort(key=lambda n: n["cy"])
     tap(dl[0]["cx"], dl[0]["cy"], wait=2)
     searching_shot = False
-    for _ in range(45):  # up to ~3 min of provider search
+    for _ in range(30):  # up to ~2 min of provider search
         time.sleep(4)
         r = dump_ui()
         t = texts(r)
@@ -469,7 +469,7 @@ def open_sheet(root):
             searching_shot = True
             shot("searching-downloads")
     shot("sheet-timeout")
-    return None, "Download Quality sheet did not appear within 180s"
+    return None, "Download Quality sheet did not appear within 120s"
 
 
 def expand_sheet(root):
@@ -659,21 +659,33 @@ def main():
     print("app:", result["app_version"], flush=True)
     deadline = time.time() + TIMEOUT
 
-    root, err = open_deadpool_detail()
-    if err:
-        return fail(err)
-    root, err = open_sheet(root)
-    if err:
-        return fail(err)
-    root = expand_sheet(root)
-    rows = scan_rows(root)
+    # The app process can die while the sheet renders (run 52267606512:
+    # rows=78 returned, process died 4s later, back on home). Retry the
+    # whole detail -> sheet -> scan flow instead of failing the run.
+    rows, last_err = [], None
+    for flow_attempt in range(3):
+        root, err = open_deadpool_detail()
+        if not err:
+            root, err = open_sheet(root)
+        if err:
+            last_err = err
+            result["attempts"].append(
+                {"flow_attempt": flow_attempt + 1, "outcome": err})
+            save()
+            print(f"flow attempt {flow_attempt + 1} failed: {err}",
+                  flush=True)
+            continue
+        root = expand_sheet(root)
+        rows = scan_rows(root)
+        if rows:
+            break
+        last_err = "sheet opened but no rows parsed"
+    if not rows:
+        return fail(f"detail/sheet flow failed after retries: {last_err}")
     result["rows_seen"] = [
         {k: r[k] for k in ("title", "subtitle", "provider", "size_bytes",
                            "hindi")} for r in rows]
     save()
-    if not rows:
-        return fail("sheet opened but no rows parsed from UI hierarchy; "
-                    "see sheet screenshots")
     candidates = candidate_rows(rows)
     if not candidates:
         chosen, why = choose_row(rows)
