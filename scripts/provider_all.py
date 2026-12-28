@@ -150,26 +150,26 @@ def sheet_shot(name):
     local=os.path.join(OUT,name+".png"); adb("pull","/sdcard/shot.png",local)
     return local
 def open_quality():
-    """Tap centre for controls, OCR the bottom bar, tap Quality label.
-    Label x differs movie vs TV (Episodes/Next shift the row)."""
-    for attempt in range(3):
-        tap(1200,540,0.8)
+    """OCR the bottom controls bar and tap Quality label (x differs
+    movie vs TV). Screenshot first: a centre tap toggles controls off
+    when they are already visible."""
+    global _OCR
+    if _OCR is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _OCR=RapidOCR()
+    from PIL import Image
+    for attempt in range(4):
+        if attempt: tap(1200,540,0.3)
         png=sheet_shot("controls")
-        global _OCR
-        if _OCR is None:
-            from rapidocr_onnxruntime import RapidOCR
-            _OCR=RapidOCR()
-        from PIL import Image
         bar=Image.open(png).convert("RGB").crop((500,900,2000,1060))
-        bar=bar.resize((bar.width*2,bar.height*2))
-        bar.save("/tmp/bar.png")
+        bar=bar.resize((bar.width*2,bar.height*2)); bar.save("/tmp/bar.png")
         res,_=_OCR("/tmp/bar.png")
+        print("bar ocr",[t for _,t,_ in res or []],flush=True)
         for box,t,c in res or []:
             if t.strip()=="Quality":
                 x=int(sum(b[0] for b in box)/4/2)+500; y=int(sum(b[1] for b in box)/4/2)+900
                 print("tap Quality label",x,y,flush=True); tap(x,y,2.5); return True
-        print("Quality label not found",[t for _,t,_ in res or []],flush=True)
-        time.sleep(2)
+        time.sleep(1)
     return False
 def ocr_sheet(name):
     """Screenshot + OCR rows; tap Wait on ANR dialog, reopen Quality
