@@ -160,11 +160,13 @@ def open_quality():
             from rapidocr_onnxruntime import RapidOCR
             _OCR=RapidOCR()
         from PIL import Image
-        Image.open(png).convert("RGB").crop((0,880,2400,1080)).save("/tmp/bar.png")
+        bar=Image.open(png).convert("RGB").crop((500,900,2000,1060))
+        bar=bar.resize((bar.width*2,bar.height*2))
+        bar.save("/tmp/bar.png")
         res,_=_OCR("/tmp/bar.png")
         for box,t,c in res or []:
             if t.strip()=="Quality":
-                x=int(sum(b[0] for b in box)/4); y=int(sum(b[1] for b in box)/4)+880
+                x=int(sum(b[0] for b in box)/4/2)+500; y=int(sum(b[1] for b in box)/4/2)+900
                 print("tap Quality label",x,y,flush=True); tap(x,y,2.5); return True
         print("Quality label not found",[t for _,t,_ in res or []],flush=True)
         time.sleep(2)
@@ -414,10 +416,13 @@ def main():
     print(adb("install","-r","app-release.apk",timeout=180),flush=True)
     for p in ["android.permission.POST_NOTIFICATIONS","android.permission.BLUETOOTH_CONNECT","android.permission.NEARBY_WIFI_DEVICES"]:
         adb("shell","pm","grant","com.spytube.app",p)
-    test("squid-dramachi-hindi-540","Squid Game",93405,True,rank_dramachi,("Dramachi",),70)
-    test("deadpool-moviebox-hindi-480","Deadpool & Wolverine",533535,False,rank_moviebox,("MovieBox",),70)
-    test("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,rank_hdhub,("HDHub4U","4KHDHub","k4khdhub","hdhub4u-direct"),80)
-    test("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),110)
+    only=sys.argv[2] if len(sys.argv)>2 else ""
+    tests=[("squid-dramachi-hindi-540","Squid Game",93405,True,rank_dramachi,("Dramachi",),70),
+           ("deadpool-moviebox-hindi-480","Deadpool & Wolverine",533535,False,rank_moviebox,("MovieBox",),70),
+           ("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,rank_hdhub,("HDHub4U","4KHDHub","k4khdhub","hdhub4u-direct"),80),
+           ("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),110)]
+    for args in tests:
+        if not only or only in args[0]: test(*args)
     with open(os.path.join(OUT,"results.json"),"w") as f: json.dump(RESULTS,f,indent=1)
     print("RESULTS",json.dumps(RESULTS)[:4000],flush=True); print("done",flush=True)
 if __name__=="__main__": main()
