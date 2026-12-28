@@ -149,6 +149,26 @@ def sheet_shot(name):
     adb("shell","screencap","-p","/sdcard/shot.png")
     local=os.path.join(OUT,name+".png"); adb("pull","/sdcard/shot.png",local)
     return local
+def open_quality():
+    """Tap centre for controls, OCR the bottom bar, tap Quality label.
+    Label x differs movie vs TV (Episodes/Next shift the row)."""
+    for attempt in range(3):
+        tap(1200,540,0.8)
+        png=sheet_shot("controls")
+        global _OCR
+        if _OCR is None:
+            from rapidocr_onnxruntime import RapidOCR
+            _OCR=RapidOCR()
+        from PIL import Image
+        Image.open(png).convert("RGB").crop((0,880,2400,1080)).save("/tmp/bar.png")
+        res,_=_OCR("/tmp/bar.png")
+        for box,t,c in res or []:
+            if t.strip()=="Quality":
+                x=int(sum(b[0] for b in box)/4); y=int(sum(b[1] for b in box)/4)+880
+                print("tap Quality label",x,y,flush=True); tap(x,y,2.5); return True
+        print("Quality label not found",[t for _,t,_ in res or []],flush=True)
+        time.sleep(2)
+    return False
 def ocr_sheet(name):
     """Screenshot + OCR rows; tap Wait on ANR dialog, reopen Quality
     sheet if it closed. (None, items) when app is gone."""
@@ -167,13 +187,15 @@ def ocr_sheet(name):
         if any("responding" in t for t in ts):
             wait=[n for n in items if n["t"]=="Wait"]
             print("ANR dialog, tapping Wait",wait,flush=True)
-            if wait: tap(wait[0]["x"],wait[0]["y"],4)
-            else: tap(800,700,4)
+            if wait: tap(wait[0]["x"],wait[0]["y"],8)
+            else: tap(800,700,8)
             continue
         if "Video Quality" in ts: return rs,items
         if "Gallery" in ts: return None,items
         print("sheet closed, reopening; ocr",ts[:8],flush=True)
-        tap(1200,540,0.8); tap(1153,1001,2.5)
+        if any("Episodes" in t for t in ts):
+            adb("shell","input","keyevent","4"); time.sleep(1.5)
+        open_quality()
     return rs,items
 
 def row_key(r):
@@ -200,7 +222,7 @@ def scan_all(label="scan"):
     for i in range(60):
         rs,items=ocr_sheet(f"{label}-{i}")
         if rs is None:
-            print("scan",i,"app gone (launcher)",flush=True); break
+            print("scan",i,"app gone (launcher)",flush=True); return seen,False
         sig=tuple(row_key(r) for r in rs)
         print("scan",i,"rows",sig,flush=True)
         for r in rs:
@@ -208,14 +230,16 @@ def scan_all(label="scan"):
                 keys.add(row_key(r)); r=dict(r); r["swipe"]=i; seen.append(r)
         if not rs:
             empty+=1
-            if empty>=3: break
+            if empty>=3: return seen,False
         else:
             empty=0
             stale=stale+1 if sig==last_sig else 0
             last_sig=sig
-            if stale>=4: break
+            if stale>=3:
+                low=any(re.match(r"^(720|540|480|360|240)p",r["quality"]) for r in seen)
+                return seen,(low or len(seen)>15)
         scroll_down()
-    return seen
+    return seen,False
 def scroll_top():
     last=None; stale=0
     for i in range(60):
@@ -229,7 +253,8 @@ def scroll_top():
 def find_best(rank,relaunch,label="scan",passes=2):
     seen=[]; seen_keys=set()
     for p in range(passes):
-        for r in scan_all(label):
+        scan_rows,reached_bottom=scan_all(label)
+        for r in scan_rows:
             if row_key(r) not in seen_keys: seen_keys.add(row_key(r)); seen.append(r)
         cands=[(rank(r),r) for r in seen]
         cands=[(k,r) for k,r in cands if k is not None]
@@ -238,6 +263,9 @@ def find_best(rank,relaunch,label="scan",passes=2):
             print("best",best,flush=True)
             for attempt in range(2):
                 relaunch()
+                # blind-scroll to where the winner was in the scan pass
+                for _ in range(best.get("swipe",0)):
+                    scroll_down()
                 stale=0; last_sig=None
                 for i in range(60):
                     rs,items=ocr_sheet(f"{label}-refind{i}")
@@ -248,11 +276,13 @@ def find_best(rank,relaunch,label="scan",passes=2):
                     sig=tuple(row_key(r) for r in rs)
                     stale=stale+1 if sig==last_sig else 0
                     last_sig=sig
-                    if stale>=4: break
+                    if stale>=3: break
                     scroll_down()
             return None,seen
-        if p+1<passes:
+        if p+1<passes and not reached_bottom:
             relaunch(); time.sleep(5)
+        else:
+            break
     return None,seen
 def want_match(r,best):
     # Same provider, height and language; size text may differ between
@@ -343,12 +373,12 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
     launch(title,tmdb,tv); time.sleep(45)
     tap(1200,540,1.0); tap(1200,540,2.0)  # controls, then pause
     shot(name+"-paused")
-    tap(1200,540,0.8); tap(1153,1001,2.5)  # controls, quality sheet
+    open_quality()
     shot(name+"-sheet")
     def relaunch():
         launch(title,tmdb,tv); time.sleep(40)
         tap(1200,540,1.0); tap(1200,540,2.0)
-        tap(1200,540,0.8); tap(1153,1001,2.5)
+        open_quality()
     row,seen=find_best(rank,relaunch,label=name)
     counts={}
     for r in seen: counts[r["chip"]]=counts.get(r["chip"],0)+1
