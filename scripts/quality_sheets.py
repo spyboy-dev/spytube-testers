@@ -35,16 +35,12 @@ def launch(extra):
     adb("shell","am","force-stop","com.spytube.app"); time.sleep(1)
     cmd="am start -n com.spytube.app/.PlayerActivity "+extra
     print(adb("shell",cmd),flush=True); time.sleep(4); dismiss()
-def reveal():
-    for _ in range(4):
-        root=dump()
-        if any(t in ("Quality","Audio & Subtitles","Episodes") or t.startswith("Speed") for t in texts(root)):
-            return root
-        tap(1200,540,1.2)
-    return dump()
-def open_sheet(name,needles):
-    root=reveal(); ok=tap_match(root,needles,2.5); time.sleep(2); shot(name); print(name,"texts",texts(dump())[:50],flush=True)
-    adb("shell","input","keyevent","4"); time.sleep(1.5); return ok
+COORDS={"quality":(1153,1001),"audio":(1382,1001),"speed":(861,1001),"cast":(2089,79),"episodes":(1156,1001)}
+def open_sheet(name,key):
+    tap(700,540,1.2)
+    x,y=COORDS[key]; print("tap",key,x,y,flush=True); tap(x,y,2.5); time.sleep(2); shot(name)
+    print(name,"texts",texts(dump())[:50],flush=True)
+    adb("shell","input","keyevent","4"); time.sleep(1.5); return True
 def main():
     print(adb("shell","getprop","ro.build.version.sdk"),flush=True)
     print(adb("root"),flush=True); time.sleep(3); adb("wait-for-device")
@@ -56,13 +52,13 @@ def main():
     local="--es localUri file:///sdcard/Android/data/com.spytube.app/files/color.mp4"
     launch("--es title "+shlex.quote("Deadpool & Wolverine")+" --es tmdbId 533535 "+local)
     time.sleep(6); shot("playing-colorful")
-    open_sheet("quality-colorful",["Auto","Quality"])
-    open_sheet("audio-colorful",["Audio & Subtitles","Audio"])
-    open_sheet("speed-colorful",["Speed (1x)","Speed"])
-    open_sheet("cast-colorful",["Cast to TV"])
+    open_sheet("quality-colorful","quality")
+    open_sheet("audio-colorful","audio")
+    open_sheet("speed-colorful","speed")
+    open_sheet("cast-colorful","cast")
     launch("--es title Wednesday --es tmdbId 119051 --ez isTv true --ei season 1 --ei episode 1 "+local)
     time.sleep(8); shot("playing-tv-colorful")
-    open_sheet("episodes-colorful",["Episodes"])
+    open_sheet("episodes-colorful","episodes")
     # Real provider rows over live video
     launch("--es title "+shlex.quote("Deadpool & Wolverine")+" --es tmdbId 533535")
     for i in range(18):
@@ -70,7 +66,7 @@ def main():
         log=adb("logcat","-d","-t","300")
         if "playing=true" in log: break
     shot("playing-real")
-    open_sheet("quality-real",["Auto","Quality","1080p"])
+    open_sheet("quality-real","quality")
     with open(os.path.join(OUT,"logcat.txt"),"w") as f: f.write(adb("logcat","-d",timeout=120))
     print("done",flush=True)
 if __name__=="__main__": main()
