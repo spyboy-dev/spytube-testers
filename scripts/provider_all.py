@@ -262,6 +262,72 @@ def scroll_top():
         last=sig
         if stale>=3: break
         scroll_up()
+def height_of(r):
+    h=re.match(r"^(\d+)p\b",r["quality"]); return int(h.group(1)) if h else 0
+def scan_and_tap(rank,mode,label="scan"):
+    """Single-session scan: tap exact row in place when preference is
+    decided, else scroll back in same sheet. No relaunch refind."""
+    seen=[]; keys=set(); last_sig=None; stale=0; empty=0; best=None; best_key=None
+    def decide(rs):
+        cands=[(rank(r),r) for r in rs]; cands=[c for c in cands if c[0] is not None]
+        cur=min(cands,key=lambda c:c[0])[1] if cands else None
+        if mode=="first": return cur
+        if mode=="torrent":
+            if cur and lang_rank(cur["subtitle"])==0: return cur
+            if best and lang_rank(best["subtitle"])==1 and any(
+                    height_of(r)<=1080 and "hindi" in r["subtitle"].lower() for r in seen):
+                return "back"
+            if best and lang_rank(best["subtitle"])==2 and any(
+                    height_of(r)<=1080 and lang_rank(r["subtitle"])==1 for r in seen):
+                return "back"
+        if mode=="hdhub" and best and height_of(best)==1080:
+            past=any((height_of(r)<=720 and "hindi" in r["subtitle"].lower())
+                     or lang_rank(r["subtitle"])!=0 for r in seen)
+            if past: return cur if cur and want_match(cur,best) else "back"
+        return None
+    for i in range(60):
+        rs,items=ocr_sheet(f"{label}-{i}")
+        if rs is None:
+            print("scan",i,"app gone",flush=True); return None,seen,False
+        sig=tuple(row_key(r) for r in rs)
+        print("scan",i,"rows",sig,flush=True)
+        for r in rs:
+            if row_key(r) not in keys:
+                keys.add(row_key(r)); r=dict(r); r["swipe"]=i; seen.append(r)
+            k=rank(r)
+            if k is not None and (best_key is None or k<best_key):
+                best_key=k; best=dict(r); best["swipe"]=i
+        d=decide(rs)
+        if d=="back":
+            print("best decided, scroll back",best,flush=True)
+            for _ in range(i+2): scroll_up()
+            for j in range(60):
+                rs2,_=ocr_sheet(f"{label}-back{j}")
+                if rs2 is None: return None,seen,False
+                for r in rs2:
+                    if want_match(r,best): return r,seen,True
+                scroll_down()
+            return None,seen,False
+        if d: print("tap in place",d,flush=True); return d,seen,True
+        if not rs:
+            empty+=1
+            if empty>=3: break
+        else:
+            empty=0; stale=stale+1 if sig==last_sig else 0; last_sig=sig
+            if stale>=3: break
+        scroll_down()
+    low=any(height_of(r)<=720 for r in seen)
+    bottom=low or len(seen)>15
+    if best:
+        print("scan end, scroll top for best",best,flush=True)
+        for _ in range(62): scroll_up()
+        for j in range(60):
+            rs2,_=ocr_sheet(f"{label}-back{j}")
+            if rs2 is None: return None,seen,bottom
+            for r in rs2:
+                if want_match(r,best): return r,seen,bottom
+            scroll_down()
+    return None,seen,bottom
 def find_best(rank,relaunch,label="scan",passes=2):
     seen=[]; seen_keys=set()
     for p in range(passes):
@@ -392,7 +458,8 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
         launch(title,tmdb,tv); time.sleep(25)
         tap(1200,540,1.0); tap(1200,540,2.0); time.sleep(20)
         open_quality()
-    row,seen=find_best(rank,relaunch,label=name)
+    mode="torrent" if "torrent" in name else "hdhub" if "hdhub" in name else "first"
+    row,seen,bottom=scan_and_tap(rank,mode,label=name)
     counts={}
     for r in seen: counts[r["chip"]]=counts.get(r["chip"],0)+1
     print(name,"seen counts",counts,"seen",seen[:30],flush=True)
@@ -433,7 +500,13 @@ def main():
            ("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,rank_hdhub,("HDHub4U","4KHDHub","k4khdhub","hdhub4u-direct"),80),
            ("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),110)]
     for args in tests:
-        if not only or only in args[0]: test(*args)
+        if only and only not in args[0]: continue
+        for attempt in range(2):
+            test(*args); last=RESULTS[-1]
+            if last.get("exact_advancing"): break
+            if last["result"]=="absent" and len(last.get("seen",[]))>=20: break
+            if attempt==0:
+                print("retry",args[0],last["result"],flush=True); RESULTS.pop()
     with open(os.path.join(OUT,"results.json"),"w") as f: json.dump(RESULTS,f,indent=1)
     print("RESULTS",json.dumps(RESULTS)[:4000],flush=True); print("done",flush=True)
 if __name__=="__main__": main()
