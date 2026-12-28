@@ -36,9 +36,12 @@ def launch(extra):
     cmd="am start -n com.spytube.app/.PlayerActivity "+extra
     print(adb("shell",cmd),flush=True); time.sleep(4); dismiss()
 def reveal():
-    # tap centre-left away from sheet area to show controls
-    adb("shell","wm","size")
-    tap(700,540,1.2); return dump()
+    for _ in range(4):
+        root=dump()
+        if any(t in ("Quality","Audio & Subtitles","Episodes") or t.startswith("Speed") for t in texts(root)):
+            return root
+        tap(1200,540,1.2)
+    return dump()
 def open_sheet(name,needles):
     root=reveal(); ok=tap_match(root,needles,2.5); time.sleep(2); shot(name); print(name,"texts",texts(dump())[:50],flush=True)
     adb("shell","input","keyevent","4"); time.sleep(1.5); return ok
@@ -49,6 +52,7 @@ def main():
         adb("shell","pm","grant","com.spytube.app",p)
     adb("shell","mkdir","-p","/sdcard/Android/data/com.spytube.app/files")
     print(adb("push","/tmp/color.mp4","/sdcard/Android/data/com.spytube.app/files/color.mp4",timeout=120),flush=True)
+    adb("shell","chmod","-R","777","/sdcard/Android/data/com.spytube.app")
     local="--es localUri file:///sdcard/Android/data/com.spytube.app/files/color.mp4"
     launch("--es title "+shlex.quote("Deadpool & Wolverine")+" --es tmdbId 533535 "+local)
     time.sleep(6); shot("playing-colorful")
