@@ -72,6 +72,9 @@ jobs:
           arch: x86_64
           disable-linux-hw-accel: false
           disable-animations: true
+          cores: 4
+          ram-size: 6144M
+          heap-size: 1024M
           emulator-options: -no-window -gpu angle_indirect -no-snapshot -noaudio -no-boot-anim
           emulator-boot-timeout: 600
           script: |
