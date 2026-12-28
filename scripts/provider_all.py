@@ -37,24 +37,57 @@ def launch(title,tmdb,tv=False,sheet=None):
     if sheet: cmd+=" --es initialSheet "+sheet
     print(adb("shell",cmd),flush=True); time.sleep(3); dismiss()
 CHIPS=("MovieBox","NxSha","4KHDHub","HDHub4U","Stremio","Torrent","Dramachi")
+def nodes_full(root):
+    out=[]
+    if root is None: return out
+    for n in root.iter("node"):
+        t=(n.get("text") or "").strip(); b=n.get("bounds") or ""
+        m=re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",b)
+        if t and m:
+            x1,y1,x2,y2=(int(m.group(i)) for i in range(1,5))
+            out.append({"t":t,"x":(x1+x2)//2,"y":(y1+y2)//2,"x1":x1,"y1":y1,"x2":x2,"y2":y2})
+    return out
+QUAL_RE=re.compile(r"^(2160|1440|1080|720|540|480|360|240)p\b")
 def rows(root):
-    ns=nodes(root); out=[]
-    for chip,x,y in [(t,x,y) for t,d,x,y in ns if t in CHIPS]:
-        # Quality line sits above the subtitle/chip line; pick the nearest
-        # quality-looking text above, never sheet headers or adjacent rows.
-        qual_c=[(y-yy,t) for t,d,xx,yy in ns
-                if re.match(r"^(2160|1440|1080|720|540|480|360|240)p\b",t)
-                and 25 < (y-yy) < 115 and xx < x]
-        qual=min(qual_c)[1] if qual_c else ""
-        # Subtitle shares the chip line, left of the chip; nearest by y wins.
-        sub_c=[(abs(yy-y),t) for t,d,xx,yy in ns
-               if t and t not in CHIPS and abs(yy-y)<45 and xx<x-120
-               and not re.match(r"^(2160|1440|1080|720|540|480|360|240)p\b",t)]
-        sub=min(sub_c)[1] if sub_c else ""
-        if qual:
-            # Tap the row body, not the chip/download-icon corner.
-            out.append({"chip":chip,"quality":qual,"subtitle":sub,
-                        "x":max(400,x-520),"y":y-32,"chip_x":x,"chip_y":y})
+    """Group one sheet row per quality title.
+    New layout: chip inline right of the quality title (same y),
+    subtitle one line below. Old layout: quality title above, chip and
+    subtitle sharing the line below it. Anchor on quality, claim the
+    nearest unclaimed chip/subtitle so adjacent rows never cross-pair."""
+    ns=nodes_full(root); out=[]; used_chip=set(); used_sub=set()
+    quals=sorted([n for n in ns if QUAL_RE.match(n["t"])],key=lambda n:n["y"])
+    chips=[n for n in ns if n["t"] in CHIPS]
+    subs=[n for n in ns if n["t"] not in CHIPS and not QUAL_RE.match(n["t"])
+          and n["t"] not in ("Video Quality","Auto")
+          and not n["t"].startswith("Max Quality")]
+    for q in quals:
+        chip_c=[]
+        for i,c in enumerate(chips):
+            if i in used_chip: continue
+            dy=c["y"]-q["y"]
+            if abs(dy)<32 and c["x"]>q["x"]:      # inline chip
+                chip_c.append((abs(dy),i,c))
+            elif 25<dy<115:                        # old layout chip below
+                chip_c.append((dy+40,i,c))
+        if not chip_c: continue
+        _,ci,chip=min(chip_c,key=lambda z:z[0]); used_chip.add(ci)
+        sub_c=[]
+        for i,su in enumerate(subs):
+            if i in used_sub: continue
+            dy=su["y"]-q["y"]
+            if 18<dy<115 and su["x1"]<chip["x"]:   # subtitle below title
+                sub_c.append((abs(dy-55),i,su))
+            elif abs(su["y"]-chip["y"])<45 and su["x"]<chip["x"]-60:
+                sub_c.append((abs(su["y"]-chip["y"])+40,i,su))
+        sub=""
+        if sub_c:
+            _,si,su=min(sub_c,key=lambda z:z[0]); used_sub.add(si); sub=su["t"]
+            tap_y=(q["y"]+su["y"])//2
+        else:
+            tap_y=q["y"]+24
+        # Tap row body left-of-centre, clear of chip and download icon.
+        out.append({"chip":chip["t"],"quality":q["t"],"subtitle":sub,
+                    "x":q["x1"]+70,"y":tap_y,"chip_x":chip["x"],"chip_y":chip["y"]})
     return out
 def row_key(r): return (r["chip"],r["quality"],r["subtitle"])
 def scroll_down(): adb("shell","input","swipe","1200","780","1200","330","300"); time.sleep(1.2)
