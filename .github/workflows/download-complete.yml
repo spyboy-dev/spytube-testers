@@ -75,7 +75,7 @@ jobs:
           disable-linux-hw-accel: false
           disable-animations: true
           emulator-boot-timeout: 600
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -partition-size 12288 -gpu ${{ matrix.gpu }}
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -partition-size 24576 -gpu ${{ matrix.gpu }}
           script: |
             adb install -r app-release.apk
             DOWNLOAD_TIMEOUT_SEC=2700 python3 scripts/download_complete.py results/${{ matrix.name }}
