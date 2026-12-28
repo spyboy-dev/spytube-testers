@@ -247,6 +247,8 @@ def parse_rows(root):
             if s["text"] in PROVIDERS:
                 continue
             dy = s["cy"] - n["cy"]
+            if not any(c.isalpha() for c in s["text"]):
+                continue
             if 10 < dy < 110 and abs(s["bounds"][0] - n["bounds"][0]) < 80:
                 if sub_cy is None or dy < sub_cy - n["cy"]:
                     subtitle, sub_cy = s["text"], s["cy"]
@@ -257,6 +259,8 @@ def parse_rows(root):
             if s["text"] in PROVIDERS and band_lo <= s["cy"] <= band_hi:
                 chip = s["text"]
                 break
+        if not chip and not subtitle:
+            continue  # detail-screen badge (e.g. "4K"), not a sheet row
         rows.append({
             "title": n["text"], "quality": quality,
             "quality_rank": QUALITY_RANK.get(quality.lower(), 0),
@@ -296,6 +300,30 @@ def choose_row(rows):
                         else "no Hindi rows; smallest non-torrent by size")
     chosen = min(pool, key=lambda r: r["quality_rank"])
     return chosen, "no sizes parsed; lowest quality Hindi non-torrent"
+
+
+def candidate_rows(rows):
+    """Practical Hindi candidates in try order: MovieBox 360/480 first,
+    then smallest Hindi non-torrent. Streaming-only rows (Auto/HLS) and
+    rows without a parsed size/provider are not practical downloads."""
+    pool, seen = [], set()
+    for r in rows:
+        k = row_key(r)
+        if k in seen or not r["hindi"] or not r["provider"]:
+            continue
+        if "torrent" in r["provider"].lower() or r["size_bytes"] <= 0:
+            continue
+        if "hls" in r["title"].lower() or r["quality"].lower() == "auto":
+            continue
+        seen.add(k)
+        pool.append(r)
+    moviebox_low = sorted(
+        [r for r in pool if r["provider"] == "MovieBox"
+         and r["quality_rank"] in (360, 480)],
+        key=lambda r: r["size_bytes"])
+    rest = sorted([r for r in pool if r not in moviebox_low],
+                  key=lambda r: r["size_bytes"])
+    return moviebox_low + rest
 
 
 # ---------------------------------------------------------------- proof
@@ -492,29 +520,33 @@ def scan_rows(root):
 
 
 def tap_chosen_row(chosen):
-    """Scroll back up until the exact chosen row is visible in a safe
-    band, then tap its body (left of the chip)."""
+    """Scroll (down the list first, then back up) until the exact chosen
+    row is fully visible below the sheet header, then tap its body."""
     w, h = screen_size()
-    for i in range(45):
+    for i in range(70):
         root = dump_ui()
+        if not any("Download Quality" in x for x in texts(root)):
+            return False
         for r in parse_rows(root):
             if row_key(r) == row_key(chosen):
-                if h * 0.18 < r["row_cy"] < h * 0.88:
+                if h * 0.34 < r["row_cy"] < h * 0.86:
                     shot("chosen-row-visible")
                     x, y = int(w * 0.38), r["row_cy"]
                     result["tap"] = {"x": x, "y": y, "row": r}
                     save()
                     print(f"tapping row body at {x},{y}: {r}", flush=True)
-                    tap(x, y, wait=3)
+                    tap(x, y, wait=0.8)
                     return True
-                # Visible but too close to an edge: nudge the list.
-                if r["row_cy"] >= h * 0.88:
-                    swipe(w // 2, h * 0.70, h * 0.58, 300)
+                if r["row_cy"] >= h * 0.86:
+                    swipe(w // 2, h * 0.70, h * 0.56, 300)
                 else:
-                    swipe(w // 2, h * 0.45, h * 0.57, 300)
+                    swipe(w // 2, h * 0.48, h * 0.62, 300)
                 break
         else:
-            swipe(w // 2, h * 0.45, h * 0.72, 350)  # scroll back up
+            if i < 35:
+                swipe(w // 2, h * 0.75, h * 0.45, 350)
+            else:
+                swipe(w // 2, h * 0.45, h * 0.75, 350)
     return False
 
 
@@ -530,14 +562,102 @@ def goto_offline():
     return shot("offline-unreached")
 
 
+def poll_completion(chosen, before_files, deadline):
+    """Poll files/logcat/Offline until completion proof or exact failure.
+    Returns (completed_bool, reason)."""
+    expected = chosen["size_bytes"]
+    started = time.time()
+    last_bytes, last_growth = -1, time.time()
+    offline_shot_done = False
+    stable_final = 0
+    while time.time() < deadline:
+        time.sleep(15)
+        files = download_files()
+        new_files = {p: s for p, s in files.items()
+                     if p not in before_files or s != before_files.get(p)}
+        total = sum(new_files.values())
+        logs = download_log_lines()
+        completed_log = [ln for ln in logs if "Download completed" in ln]
+        error_log = [ln for ln in logs if "Download error" in ln
+                     or "Download failed" in ln
+                     or "enqueue failed" in ln]
+        enqueued = [ln for ln in logs if "Download enqueued" in ln]
+        elapsed = int(time.time() - started)
+        entry = {"row": row_key(chosen), "elapsed_sec": elapsed,
+                 "files": new_files, "total_bytes": total,
+                 "expected_bytes": expected,
+                 "percent_of_expected": (round(100.0 * total / expected, 1)
+                                         if expected else None),
+                 "enqueued": enqueued[-1:], "errors": error_log[-2:]}
+        result["progress"].append(entry)
+        save()
+        print(f"poll {elapsed}s files={new_files} "
+              f"pct={entry['percent_of_expected']}", flush=True)
+        if total > last_bytes:
+            last_bytes, last_growth = total, time.time()
+        final_files = {p: s for p, s in new_files.items()
+                       if not p.endswith(".temp") and s > 0}
+        temp_files = {p: s for p, s in new_files.items()
+                      if p.endswith(".temp")}
+        stable_final = stable_final + 1 if (final_files
+                                            and not temp_files) else 0
+        if not offline_shot_done and (new_files or enqueued):
+            offline_shot_done = True
+            root = goto_offline()
+            result["offline_texts_start"] = texts(root)[:40]
+            save()
+        size_reached = bool(final_files) and (
+            expected == 0 or max(final_files.values()) >= expected * 0.95)
+        if final_files and not temp_files and stable_final >= 2 and \
+                (completed_log or size_reached):
+            root = goto_offline() if offline_shot_done else shot("final")
+            result["offline_texts_final"] = texts(root)[:40]
+            result["status"] = "completed"
+            result["completion_proof"] = {
+                "row": row_key(chosen),
+                "final_files": final_files,
+                "expected_bytes": expected,
+                "completed_log": completed_log[-1:],
+                "elapsed_sec": elapsed,
+                "offline_texts": result["offline_texts_final"],
+            }
+            shot("offline-final")
+            return True, "completed"
+        if error_log and not temp_files and not final_files and \
+                time.time() - last_growth > 120:
+            shot("download-error")
+            return False, (f"download error, no file progress 120s: "
+                           f"{error_log[-1]}; files={new_files}")
+        if elapsed > 90 and not new_files and not enqueued:
+            root = dump_ui()
+            t = texts(root)
+            toast = [x for x in t if "download" in x.lower()
+                     or "streaming" in x.lower()]
+            shot("no-download-started")
+            return False, ("no download file or enqueue log within 90s "
+                           f"of row tap (sheet closed={not any('Download Quality' in x for x in t)}); "
+                           f"visible download texts={toast}; "
+                           f"log tail={logs[-3:]}")
+        if time.time() - last_growth > STALL and total > 0:
+            shot("download-stalled")
+            return False, (f"download stalled: {total} bytes, no growth "
+                           f"for {STALL}s (expected ~{expected}); "
+                           f"files={new_files}; errors={error_log[-1:]}")
+    shot("download-timeout")
+    last = result["progress"][-1] if result["progress"] else {}
+    return False, f"download did not complete before deadline; last={last}"
+
+
 def main():
     ver = adb("shell", "dumpsys", "package", PKG).stdout
     vn = re.search(r"versionName=(\S+)", ver)
     vc = re.search(r"versionCode=(\d+)", ver)
     result["app_version"] = (f"{vn.group(1)} code {vc.group(1)}"
                              if vn and vc else "unknown")
+    result["attempts"] = []
     save()
     print("app:", result["app_version"], flush=True)
+    deadline = time.time() + TIMEOUT
 
     root, err = open_deadpool_detail()
     if err:
@@ -554,116 +674,70 @@ def main():
     if not rows:
         return fail("sheet opened but no rows parsed from UI hierarchy; "
                     "see sheet screenshots")
-    chosen, why = choose_row(rows)
-    if chosen is None:
-        return fail(why)
-    result["chosen_row"] = {**{k: chosen[k] for k in
-                               ("title", "subtitle", "provider",
-                                "size_bytes", "quality")},
-                            "selection_reason": why}
+    candidates = candidate_rows(rows)
+    if not candidates:
+        chosen, why = choose_row(rows)
+        return fail(f"no practical Hindi candidate rows; choose_row={why}")
+    result["candidates"] = [
+        {k: r[k] for k in ("title", "subtitle", "provider", "size_bytes")}
+        for r in candidates]
     save()
-    print("chosen:", result["chosen_row"], flush=True)
+    print("candidates:", result["candidates"], flush=True)
 
-    before_files = download_files()
-    if not tap_chosen_row(chosen):
-        shot("chosen-row-not-refound")
-        return fail(f"chosen row {row_key(chosen)} not refound after "
-                    "scrolling back up")
-    shot("after-row-tap")
-
-    expected = chosen["size_bytes"]
-    started = time.time()
-    last_bytes, last_growth = -1, time.time()
-    offline_shot_done = False
-    stable_final = 0
-    while time.time() - started < TIMEOUT:
-        time.sleep(15)
-        files = download_files()
-        new_files = {p: s for p, s in files.items()
-                     if p not in before_files or s != before_files.get(p)}
-        total = sum(new_files.values())
-        logs = download_log_lines()
-        completed_log = [ln for ln in logs if "Download completed" in ln]
-        error_log = [ln for ln in logs if "Download error" in ln
-                     or "Download failed" in ln]
-        enqueued = [ln for ln in logs if "Download enqueued" in ln]
-        elapsed = int(time.time() - started)
-        entry = {"elapsed_sec": elapsed, "files": new_files,
-                 "total_bytes": total, "expected_bytes": expected,
-                 "percent_of_expected": (round(100.0 * total / expected, 1)
-                                         if expected else None),
-                 "enqueued": enqueued[-1:] , "errors": error_log[-2:]}
-        result["progress"].append(entry)
+    sheet_open = True
+    for idx, chosen in enumerate(candidates[:4]):
+        if time.time() > deadline:
+            break
+        result["chosen_row"] = {
+            **{k: chosen[k] for k in ("title", "subtitle", "provider",
+                                       "size_bytes", "quality")},
+            "selection_reason": ("MovieBox 360/480 Hindi preferred"
+                                 if chosen["provider"] == "MovieBox"
+                                 and chosen["quality_rank"] in (360, 480)
+                                 else "smallest practical Hindi "
+                                      "non-torrent by size"),
+            "attempt": idx + 1}
         save()
-        print(f"poll {elapsed}s files={new_files} "
-              f"pct={entry['percent_of_expected']}", flush=True)
-
-        if total > last_bytes:
-            last_bytes, last_growth = total, time.time()
-
-        final_files = {p: s for p, s in new_files.items()
-                       if not p.endswith(".temp") and s > 0}
-        temp_files = {p: s for p, s in new_files.items()
-                      if p.endswith(".temp")}
-        if final_files and not temp_files:
-            stable_final += 1
-        else:
-            stable_final = 0
-
-        # Start proof: open Offline once the download exists.
-        if not offline_shot_done and (new_files or enqueued):
-            offline_shot_done = True
-            root = goto_offline()
-            result["offline_texts_start"] = texts(root)[:40]
+        print(f"attempt {idx + 1}: {result['chosen_row']}", flush=True)
+        if not sheet_open:
+            # Back on detail (or Offline): return to detail, reopen sheet
+            # (provider search is cached in-app for 10 minutes).
+            for _ in range(4):
+                root = dump_ui()
+                if find(root, "Download") and \
+                        any("Deadpool" in x for x in texts(root)):
+                    break
+                adb("shell", "input", "keyevent", "4")
+                time.sleep(2)
+            root, err = open_sheet(dump_ui())
+            if err:
+                result["attempts"].append(
+                    {"row": row_key(chosen), "outcome": f"reopen: {err}"})
+                save()
+                continue
+            sheet_open = True
+        before_files = download_files()
+        if not tap_chosen_row(chosen):
+            shot("chosen-row-not-refound")
+            result["attempts"].append(
+                {"row": row_key(chosen),
+                 "outcome": "row not refound in sheet"})
             save()
-
-        size_reached = bool(final_files) and (
-            expected == 0 or
-            max(final_files.values()) >= expected * 0.95)
-        if final_files and not temp_files and stable_final >= 2 and \
-                (completed_log or size_reached):
-            root = goto_offline() if offline_shot_done else shot("final")
-            result["offline_texts_final"] = texts(root)[:40]
-            result["status"] = "completed"
-            result["completion_proof"] = {
-                "final_files": final_files,
-                "expected_bytes": expected,
-                "completed_log": completed_log[-1:],
-                "elapsed_sec": elapsed,
-                "offline_texts": result["offline_texts_final"],
-            }
-            shot("offline-final")
+            sheet_open = any("Download Quality" in x
+                             for x in texts(dump_ui()))
+            continue
+        sheet_open = False
+        shot("after-row-tap")  # toast capture, ~1s after tap
+        completed, reason = poll_completion(chosen, before_files, deadline)
+        result["attempts"].append({"row": row_key(chosen),
+                                   "outcome": reason})
+        save()
+        if completed:
             finish()
             return 0
-
-        if error_log and not temp_files and not final_files and \
-                time.time() - last_growth > 180:
-            shot("download-error")
-            goto_offline()
-            return fail(f"download error with no file progress for 180s: "
-                        f"{error_log[-1]}; files={new_files}")
-        if elapsed > 120 and not new_files and not enqueued:
-            root = dump_ui()
-            if any("Download Quality" in x for x in texts(root)):
-                shot("sheet-still-open-after-tap")
-                return fail("row tap did not start a download: sheet "
-                            "still open, no file, no enqueue log in 120s")
-            if elapsed > 300:
-                shot("no-download-started")
-                return fail("no download file or enqueue log within 300s "
-                            f"of row tap; log tail={logs[-3:]}")
-        if time.time() - last_growth > STALL and total > 0:
-            shot("download-stalled")
-            goto_offline()
-            return fail(f"download stalled: {total} bytes, no growth for "
-                        f"{STALL}s (expected ~{expected}); "
-                        f"files={new_files}; errors={error_log[-1:]}")
-
-    shot("download-timeout")
-    goto_offline()
-    last = result["progress"][-1] if result["progress"] else {}
-    return fail(f"download did not complete within {TIMEOUT}s; "
-                f"last progress={last}")
+        print(f"attempt {idx + 1} failed: {reason}", flush=True)
+    return fail("no candidate row completed; attempts="
+                + json.dumps(result["attempts"]))
 
 
 if __name__ == "__main__":
