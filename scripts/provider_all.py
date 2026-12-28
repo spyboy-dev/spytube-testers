@@ -213,7 +213,7 @@ def ocr_sheet(name):
 def row_key(r):
     norm=lambda t: re.sub(r"[^a-z0-9]","",t.lower())
     return (r["chip"],norm(r["quality"]),norm(r["subtitle"])[:28])
-def scroll_down(): adb("shell","input","swipe","1000","820","1000","300","200"); time.sleep(1.2)
+def scroll_down(): adb("shell","input","swipe","1000","820","1000","300","200"); time.sleep(2.0)
 def scroll_up(): adb("shell","input","swipe","1200","330","1200","780","300"); time.sleep(1.0)
 def ensure_sheet(root=None):
     """Swipes can select a row and close the sheet; reopen Quality.
@@ -382,14 +382,15 @@ def wait_advance(name,seconds):
             "times_1":[],"times_2":[],"pos_1":None,"pos_2":None,
             "advancing":False,"error_text":err,"texts":[]}
 def test(name,title,tmdb,tv,rank,providers,wait_s=70):
-    launch(title,tmdb,tv); time.sleep(45)
+    launch(title,tmdb,tv); time.sleep(25)
     tap(1200,540,1.0); tap(1200,540,2.0)  # controls, then pause
+    time.sleep(25)  # sources settle while paused
     shot(name+"-paused")
     open_quality()
     shot(name+"-sheet")
     def relaunch():
-        launch(title,tmdb,tv); time.sleep(40)
-        tap(1200,540,1.0); tap(1200,540,2.0)
+        launch(title,tmdb,tv); time.sleep(25)
+        tap(1200,540,1.0); tap(1200,540,2.0); time.sleep(20)
         open_quality()
     row,seen=find_best(rank,relaunch,label=name)
     counts={}
