@@ -6,6 +6,9 @@ on:
       ref:
         description: Branch or SHA of gitlab.com/spyboi/spytube to test
         default: main
+      only:
+        description: Substring filter for one test (empty = all)
+        default: ""
 
 jobs:
   build:
@@ -73,7 +76,7 @@ jobs:
           emulator-boot-timeout: 600
           script: |
             adb install -r app-release.apk
-            python3 scripts/provider_all.py results/provider-all
+            python3 scripts/provider_all.py results/provider-all "${{ inputs.only }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
