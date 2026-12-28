@@ -267,8 +267,8 @@ def same_row(a,b):
 # and its momentum could select/dismiss. ~2 rows per step, overlap
 # keeps every row fully visible on some page. Varied gestures break
 # the identical-page trap (duplicate rows / dropped input / ANR).
-DOWN_GESTURES=[(1000,750,1000,430,500),(1150,780,1150,400,650),(900,720,900,380,800)]
-UP_GESTURES=[(1000,520,1000,800,500),(1150,480,1150,800,650),(900,560,900,860,800)]
+DOWN_GESTURES=[(1200,760,1200,500,700),(1150,780,1150,480,800),(1250,740,1250,470,900)]
+UP_GESTURES=[(1200,520,1200,780,700),(1150,500,1150,800,800),(1250,540,1250,810,900)]
 def swipe(g):
     adb("shell","input","swipe",str(g[0]),str(g[1]),str(g[2]),str(g[3]),str(g[4]))
     time.sleep(1.4)
@@ -326,7 +326,7 @@ def scan_full(label="scan"):
             time.sleep(5); continue  # rows still loading / OCR miss
         empty=0
         no_new=no_new+1 if not new else 0
-        plausible=len(seen)>=30 or any(height_of(r)<=720 for r in seen)
+        plausible=len(seen)>=45 and saw_below_top
         if no_new>=8 and plausible:
             print("scan bottom (no new rows x8), seen",len(seen),flush=True)
             stats["anr"]=ANR_COUNT-stats.pop("anr_start")
@@ -462,7 +462,7 @@ def save_log(name):
     with open(os.path.join(OUT,name+"-log.txt"),"w") as f: f.write(txt)
     keys=[]
     for line in txt.splitlines():
-        if re.search(r'Playback error: code|Stall watchdog|Same-row|Fresh re-resolve|Dramachi|landing resolver|Scraper .*returned|Video size active|MovieBox h5 sources|Trying next|Unable|extractionFailed|Position posMs|TorrentEngine|site-API|fallback',line):
+        if re.search(r'Playback error: code|Stall watchdog|Same-row|Fresh re-resolve|Dramachi|landing resolver|Scraper .*returned|Video size active|MovieBox h5 sources|Trying next|Unable|extractionFailed|Position posMs|TorrentEngine|site-API|fallback|Webtor|webtor|native fallback',line):
             keys.append(line[18:][:320])
     return keys[-60:],txt
 PROVIDER_ALIASES={"moviebox":{"moviebox"},"dramachi":{"dramachi"},
@@ -563,7 +563,8 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
     r.update({"test":name,"title":title,"result":"tapped","row":row,"counts":counts,
               "seen":seen,"scan_complete":complete,"scan_stats":stats,
               "expected_provider":expected,"final_provider":final,
-              "exact_advancing":ex,"exact_positions_ms":pts[-12:],"log":keys})
+              "exact_advancing":ex,"exact_positions_ms":pts[-12:],"log":keys,
+              "webtor_log":[k for k in keys if "webtor" in k.lower() or "native fallback" in k.lower()]})
     RESULTS.append(r)
     print(name,"RESULT",json.dumps({k:r[k] for k in ("result","row","exact_advancing","expected_provider","final_provider","error_text")}),flush=True)
 def main():
@@ -575,7 +576,7 @@ def main():
     tests=[("squid-dramachi-hindi-540","Squid Game",93405,True,rank_dramachi,("Dramachi",),70),
            ("deadpool-moviebox-hindi-480","Deadpool & Wolverine",533535,False,rank_moviebox,("MovieBox",),70),
            ("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,rank_hdhub,("HDHub4U",),80),
-           ("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),110)]
+           ("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),260)]
     for args in tests:
         if only and only not in args[0]: continue
         for attempt in range(2):
