@@ -158,7 +158,7 @@ def open_quality():
         from rapidocr_onnxruntime import RapidOCR
         _OCR=RapidOCR()
     from PIL import Image
-    for attempt in range(4):
+    for attempt in range(1):
         if attempt: tap(1200,540,0.3)
         png=sheet_shot("controls")
         bar=Image.open(png).convert("RGB").crop((500,900,2000,1060))
@@ -172,8 +172,9 @@ def open_quality():
         time.sleep(1)
     # Fixed-coord fallback (TV label x~1025, movie x~1255), verified
     # by sheet OCR; wrong sheet (Episodes/Audio) backs out.
-    for x in (1025,1255):
-        tap(1200,540,0.5); tap(x,985,2.5)
+    for x,centre in ((1025,False),(1025,True),(1255,False),(1255,True)):
+        if centre: tap(1200,540,0.5)
+        tap(x,985,2.5)
         rs,items=ocr_rows(sheet_shot("controls"))
         ts=[n["t"] for n in items]
         print("quality fallback",x,ts[:6],flush=True)
