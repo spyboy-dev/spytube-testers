@@ -12,9 +12,23 @@ def shot(n):
     h=hashlib.md5(open(p,'rb').read()).hexdigest()[:10] if os.path.exists(p) else ""
     print("shot",n,h,flush=True); return h
 def dump():
-    adb("shell","uiautomator","dump","/sdcard/ui.xml"); adb("pull","/sdcard/ui.xml",os.path.join(OUT,"ui.xml"))
-    try: return ET.parse(os.path.join(OUT,"ui.xml")).getroot()
-    except Exception as e: print("dump fail",e); return None
+    """Fresh dump only. uiautomator fails to get idle state while video
+    plays and leaves the previous ui.xml in place; pulling that stale
+    file made the scan see the early-source list forever. Delete both
+    copies first and require a success marker + a pulled file."""
+    local=os.path.join(OUT,"ui.xml")
+    for attempt in range(4):
+        adb("shell","rm","-f","/sdcard/ui.xml")
+        if os.path.exists(local): os.remove(local)
+        out=adb("shell","uiautomator","dump","/sdcard/ui.xml",timeout=60)
+        if "dumped to" in out:
+            adb("pull","/sdcard/ui.xml",local)
+            if os.path.exists(local):
+                try: return ET.parse(local).getroot()
+                except Exception as e: print("dump parse fail",e,flush=True)
+        print("dump attempt",attempt,"failed:",out.strip()[:120],flush=True)
+        time.sleep(2)
+    return None
 def nodes(root):
     out=[]
     if root is None: return out
@@ -27,7 +41,7 @@ def texts(root): return [t for t,d,x,y in nodes(root) if t]
 def tap(x,y,w=1.0): adb("shell","input","tap",str(x),str(y)); time.sleep(w)
 def dismiss():
     for _ in range(3):
-        root=dump(); hit=[(x,y) for t,d,x,y in nodes(root) if "GOT IT" in t]
+        root=dump(); hit=[(x,y) for t,d,x,y in nodes(root) if "GOT IT" in t or t=="Wait"]
         if hit: tap(hit[0][0],hit[0][1],1.5); continue
         break
 def launch(title,tmdb,tv=False,sheet=None):
@@ -100,23 +114,32 @@ def ensure_sheet(root=None):
     for attempt in range(2):
         root=dump()
         if "Video Quality" in texts(root): return root
+        if root is None or "Gallery" in texts(root): return root
         tap(1200,540,0.8)
         tap(1251,1001,2.5)
         root=dump()
         if "Video Quality" in texts(root): return root
     return root
 def scan_all():
-    """Scroll the whole sheet once, collecting every distinct row with
-    the swipe index where it first appeared. Termination is a repeated
-    on-screen signature, not 'no new unique keys': duplicate mirrors
-    must not stop the scan before lower rows (Dramachi 540p sorts near
-    the bottom) are reached."""
-    seen=[]; keys=set(); last_sig=None; stale=0; empty=0
-    for i in range(90):
+    """Scroll the whole sheet once, collecting every distinct row.
+    Termination is a repeated on-screen signature from fresh dumps;
+    failed dumps retry in place and never count as stale/empty."""
+    seen=[]; keys=set(); last_sig=None; stale=0; empty=0; nodump=0
+    for i in range(120):
         root=dump()
+        if root is None:
+            nodump+=1; print("scan",i,"no fresh dump",nodump,flush=True)
+            if nodump>=8: break
+            time.sleep(3); continue
+        nodump=0
         if "Video Quality" not in texts(root): root=ensure_sheet(root)
+        if root is None or "Video Quality" not in texts(root):
+            empty+=1; print("scan",i,"sheet absent",texts(root)[:6],flush=True)
+            if empty>=3: break
+            continue
         rs=rows(root)
         sig=tuple(row_key(r) for r in rs)
+        print("scan",i,"rows",sig,flush=True)
         for r in rs:
             if row_key(r) not in keys:
                 keys.add(row_key(r)); r=dict(r); r["swipe"]=i; seen.append(r)
@@ -127,7 +150,7 @@ def scan_all():
         empty=0
         stale=stale+1 if sig==last_sig else 0
         last_sig=sig
-        if stale>=8: break
+        if stale>=6: break
         scroll_down() if stale<3 else adb("shell","input","swipe","1000","850","1000","300","250") or time.sleep(1.2)
     return seen
 def scroll_top():
@@ -158,10 +181,19 @@ def find_best(rank,relaunch,passes=2):
             for attempt in range(2):
              relaunch()
              last=None; stale=0; empty=0
-             for i in range(90):
+             for i in range(120):
                 root=dump()
+                if root is None:
+                    empty+=1
+                    if empty>=8: break
+                    time.sleep(3); continue
                 if "Video Quality" not in texts(root): root=ensure_sheet(root)
+                if root is None or "Video Quality" not in texts(root):
+                    empty+=1
+                    if empty>=3: break
+                    continue
                 rs=rows(root)
+                print("refind",i,tuple(row_key(r) for r in rs),flush=True)
                 for r in rs:
                     if want_match(r,best): return r,seen
                 sig=tuple(row_key(r) for r in rs)
@@ -246,6 +278,12 @@ def exact_advancing(txt,providers):
     if len(pts)<2: return False,pts
     return max(pts)-min(pts)>3000,pts
 def wait_advance(name,seconds):
+    # Resume only if the tapped row stayed paused (Play affordance shown);
+    # selecting a row normally auto-plays and a blind toggle would pause it.
+    root=dump()
+    if any(d=="Play" for t,d,x,y in nodes(root)):
+        print(name,"resuming paused playback",flush=True)
+        adb("shell","input","keyevent","85"); time.sleep(2)
     ha=shot(name+"-a"); t0=texts(dump())
     err=""
     steps=max(1,seconds//10)
@@ -266,7 +304,9 @@ def wait_advance(name,seconds):
 def test(name,title,tmdb,tv,rank,providers,wait_s=70):
     launch(title,tmdb,tv,sheet="quality"); time.sleep(50); dismiss()
     shot(name+"-sheet")
-    row,seen=find_best(rank,lambda: (launch(title,tmdb,tv,sheet="quality"),time.sleep(35),dismiss()))
+    # Pause so uiautomator can reach idle state for fresh dumps.
+    adb("shell","input","keyevent","85"); time.sleep(2)
+    row,seen=find_best(rank,lambda: (launch(title,tmdb,tv,sheet="quality"),time.sleep(35),dismiss(),adb("shell","input","keyevent","85"),time.sleep(2)))
     counts={}
     for r in seen: counts[r["chip"]]=counts.get(r["chip"],0)+1
     print(name,"seen counts",counts,"seen",seen[:30],flush=True)
@@ -276,6 +316,7 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
         RESULTS.append({"test":name,"title":title,"result":"absent","counts":counts,"seen":seen,"log":keys})
         return
     print(name,"tap row",row,flush=True); adb("logcat","-c"); tap(row["x"],row["y"],3)
+    shot(name+"-tapped")
     r=wait_advance(name,wait_s)
     keys,txt=save_log(name)
     ex,pts=exact_advancing(txt,providers)
