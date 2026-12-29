@@ -455,20 +455,22 @@ def rank_nxsha(r):
     h=re.match(r"^(\d+)p\b",r["quality"]); height=int(h.group(1)) if h else 0
     return (abs(height-1080),)
 def rank_hdhub4u(r):
+    # True chip only: 4KHDHub rows never count as HDHub4U. Hindi first,
+    # but do not gate on Hindi -- direct HDHub4U rows are sparse and
+    # OCR often drops/garbles the language subtitle.
     if r["chip"]!="HDHub4U": return None
-    if "hindi" not in r["subtitle"].lower(): return None
-    h=re.match(r"^(\d+)p\b",r["quality"]); height=int(h.group(1)) if h else 0
-    return (abs(height-1080),)
+    return (lang_rank(r["subtitle"]), abs(height_of(r)-1080))
 def rank_4khdhub(r):
     if r["chip"]!="4KHDHub": return None
     if "hindi" not in r["subtitle"].lower(): return None
     h=re.match(r"^(\d+)p\b",r["quality"]); height=int(h.group(1)) if h else 0
     return (abs(height-1080),)
 def rank_stremio(r):
+    # True chip only: HDHub-addon rows chip as 4KHDHub, not Stremio.
+    # Hindi first, but exact Stremio rows may be English-only in app;
+    # gating on Hindi made a present Stremio row report absent.
     if r["chip"]!="Stremio": return None
-    if "hindi" not in r["subtitle"].lower(): return None
-    h=re.match(r"^(\d+)p\b",r["quality"]); height=int(h.group(1)) if h else 0
-    return (abs(height-1080),)
+    return (lang_rank(r["subtitle"]), abs(height_of(r)-1080))
 def rank_torrent(r):
     if r["chip"]!="Torrent": return None
     if not re.match(r"^2160p\b",r["quality"]): return None
@@ -614,8 +616,9 @@ def main():
            ("deadpool-4khdhub-hindi","Deadpool & Wolverine",533535,False,rank_4khdhub,("4KHDHub",),80),
            ("deadpool-stremio-hindi","Deadpool & Wolverine",533535,False,rank_stremio,("Stremio",),80),
            ("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),260)]
+    only_parts=[x.strip() for x in only.split(",") if x.strip()]
     for args in tests:
-        if only and only not in args[0]: continue
+        if only_parts and not any(x in args[0] for x in only_parts): continue
         _orig=RESULTS.append
         for attempt in range(2):
             test(*args); last=RESULTS[-1]
