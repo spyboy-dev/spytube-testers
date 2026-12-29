@@ -439,6 +439,21 @@ def rank_hdhub(r):
     h=re.match(r"^(\d+)p\b",r["quality"])
     height=int(h.group(1)) if h else 0
     return (0 if r["chip"]=="HDHub4U" else 1, abs(height-1080))
+def rank_nxsha(r):
+    if r["chip"]!="NxSha": return None
+    if "hindi" not in r["subtitle"].lower(): return None
+    h=re.match(r"^(\d+)p\b",r["quality"]); height=int(h.group(1)) if h else 0
+    return (abs(height-1080),)
+def rank_4khdhub(r):
+    if r["chip"]!="4KHDHub": return None
+    if "hindi" not in r["subtitle"].lower(): return None
+    h=re.match(r"^(\d+)p\b",r["quality"]); height=int(h.group(1)) if h else 0
+    return (abs(height-1080),)
+def rank_stremio(r):
+    if r["chip"]!="Stremio": return None
+    if "hindi" not in r["subtitle"].lower(): return None
+    h=re.match(r"^(\d+)p\b",r["quality"]); height=int(h.group(1)) if h else 0
+    return (abs(height-1080),)
 def rank_torrent(r):
     if r["chip"]!="Torrent": return None
     if not re.match(r"^2160p\b",r["quality"]): return None
@@ -575,7 +590,10 @@ def main():
     only=sys.argv[2] if len(sys.argv)>2 else ""
     tests=[("squid-dramachi-hindi-540","Squid Game",93405,True,rank_dramachi,("Dramachi",),70),
            ("deadpool-moviebox-hindi-480","Deadpool & Wolverine",533535,False,rank_moviebox,("MovieBox",),70),
+           ("deadpool-nxsha-hindi","Deadpool & Wolverine",533535,False,rank_nxsha,("NxSha",),80),
            ("deadpool-hdhub4u-hindi","Deadpool & Wolverine",533535,False,rank_hdhub,("HDHub4U",),80),
+           ("deadpool-4khdhub-hindi","Deadpool & Wolverine",533535,False,rank_4khdhub,("4KHDHub",),80),
+           ("deadpool-stremio-hindi","Deadpool & Wolverine",533535,False,rank_stremio,("Stremio",),80),
            ("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),260)]
     for args in tests:
         if only and only not in args[0]: continue
