@@ -137,10 +137,10 @@ def ocr_rows(png):
         cand=[(abs(c["y"]-q["y"]),i,c) for i,c in enumerate(chips)
               if i not in used and abs(c["y"]-q["y"])<34 and c["x"]>q["x"]]
         if not cand: continue
-        _,ci,chip=min(cand); used.add(ci)
+        _,ci,chip=min(cand,key=lambda z:(z[0],z[1])); used.add(ci)
         sub_c=[(abs(su["y"]-q["y"]-55),su) for su in subs
                if 18<su["y"]-q["y"]<105 and su["x1"]<1000]
-        sub=min(sub_c)[1]["t"] if sub_c else ""
+        sub=min(sub_c,key=lambda z:z[0])[1]["t"] if sub_c else ""
         out.append({"chip":CHIP_OCR[chip["t"].lower()],"quality":q["t"],
                     "subtitle":sub,"x":934,"y":q["y"]+28,
                     "chip_x":chip["x"],"chip_y":chip["y"]})
@@ -282,7 +282,9 @@ def lang_rank(sub):
     if "multi" in s or "dual" in s: return 1
     if "english" in s: return 2
     return 3
-def scan_full(label="scan"):
+FOUND_ROW=None
+def scan_full(label="scan",rank=None):
+    global FOUND_ROW; FOUND_ROW=None
     """Scan the whole sheet to a proven bottom.
     Bottom = identical page after 3 different scroll gestures with
     the sheet open and no ANR, and a plausible full list. Identical
@@ -306,6 +308,14 @@ def scan_full(label="scan"):
             r=dict(r); r["swipe"]=i; seen.append(r)
         print("scan",i,"rows",len(rs),"new",len(new),"seen",len(seen),
               "reopened",reopened,"ff",fast_forward,flush=True)
+        if rank is not None:
+            cands=[(rank(r),r) for r in rs]
+            cands=[c for c in cands if c[0] is not None]
+            if cands:
+                FOUND_ROW=dict(min(cands,key=lambda kr:kr[0])[1])
+                print("scan early target found",FOUND_ROW,flush=True)
+                stats["anr"]=ANR_COUNT-stats.pop("anr_start")
+                return seen,False,stats
         # Sheet reset to top mid-scan (reopen after ANR/close): pages
         # already seen are expected; fast-forward without stale counts
         # until unseen rows or the previous last page reappear.
@@ -533,7 +543,7 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
         if not open_quality():
             print(name,"quality sheet did not open, pass",p,flush=True); continue
         shot(name+"-sheet")
-        seen,complete,stats=scan_full(label=name)
+        seen,complete,stats=scan_full(label=name,rank=rank)
         counts={}
         for r in seen: counts[r["chip"]]=counts.get(r["chip"],0)+1
         print(name,"pass",p,"seen counts",counts,"complete",complete,stats,flush=True)
@@ -544,7 +554,11 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
             continue  # partial scan: relaunch and rescan, never absent
         best=min(cands,key=lambda kr:kr[0])[1]
         print(name,"best",best,flush=True)
-        row=refind(best,label=name)
+        if FOUND_ROW is not None and rank(FOUND_ROW) is not None:
+            row=dict(FOUND_ROW); row["y"]=min(max(row["y"],450),920)
+            print(name,"tap early-found row, no refind",row,flush=True)
+        else:
+            row=refind(best,label=name)
         if row: break
         print(name,"refind lost, relaunching pass",p,flush=True)
     counts={}
@@ -597,6 +611,7 @@ def main():
            ("deadpool-torrent-2160","Deadpool & Wolverine",533535,False,rank_torrent,("Torrent",),260)]
     for args in tests:
         if only and only not in args[0]: continue
+        _orig=RESULTS.append
         for attempt in range(2):
             test(*args); last=RESULTS[-1]
             if last.get("exact_advancing"): break
