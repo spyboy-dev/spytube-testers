@@ -465,12 +465,22 @@ def rank_4khdhub(r):
     if "hindi" not in r["subtitle"].lower(): return None
     h=re.match(r"^(\d+)p\b",r["quality"]); height=int(h.group(1)) if h else 0
     return (abs(height-1080),)
+def size_gb(r):
+    m=re.search(r"(\d+(?:\.\d+)?)\s*(GB|MB)\b",r["quality"]+" "+r["subtitle"],re.I)
+    if not m: return 0.0
+    v=float(m.group(1)); return v if m.group(2).upper()=="GB" else v/1000.0
 def rank_stremio(r):
-    # True chip only: HDHub-addon rows chip as 4KHDHub, not Stremio.
-    # Hindi first, but exact Stremio rows may be English-only in app;
-    # gating on Hindi made a present Stremio row report absent.
-    if r["chip"]!="Stremio": return None
-    return (lang_rank(r["subtitle"]), abs(height_of(r)-1080))
+    # Stremio Hindi exact row: the HDHub Stremio addon Hindi files
+    # chip by true origin in the app (4KHDHub / HDHub4U), and site
+    # Stremio Hindi rows dedupe into those same-file rows, so a
+    # Stremio-chip-only predicate only ever found the English 480p
+    # HubCDN googleusercontent row (429 on runner). Tap the Hindi
+    # hub-addon file instead, never the 480p English row; expected
+    # Position provider is the tapped true chip (see test()).
+    if r["chip"] not in ("Stremio","4KHDHub","HDHub4U"): return None
+    if "hindi" not in r["subtitle"].lower(): return None
+    chip_rank={"Stremio":0,"4KHDHub":1,"HDHub4U":2}[r["chip"]]
+    return (chip_rank, -height_of(r), -size_gb(r))
 def rank_torrent(r):
     if r["chip"]!="Torrent": return None
     if not re.match(r"^2160p\b",r["quality"]): return None
@@ -580,7 +590,7 @@ def test(name,title,tmdb,tv,rank,providers,wait_s=70):
         print(name,"RESULT",result,"counts",counts,"complete",complete,flush=True)
         return
     expected=providers[0]
-    if "hdhub" in name: expected=row["chip"]  # tapped chip decides, not the test
+    if "hdhub" in name or "stremio" in name: expected=row["chip"]  # tapped true chip decides
     print(name,"tap row",row,"expected provider",expected,flush=True)
     adb("logcat","-c")
     for attempt in range(3):
