@@ -625,6 +625,12 @@ def main():
         unreachable("update-dialog", "no update dialog on launch")
     root = dismiss_dialogs(root)
     root = shot("home")
+    # Addons entry proof: labelled pill on Home opens Streaming
+    # Sources with the Stremio Addons install row.
+    root = tap_and_shot(root, "addons-screen", "Addons", "Stremio Addons", wait=3)
+    if tap_text(root, "Back"):
+        time.sleep(2)
+        root = shot("home-after-addons")
     if LOADING_ONLY:
         # Shortest path to the loading card: first poster -> detail ->
         # Download tap -> Searching Downloads shot. Loading card shows
