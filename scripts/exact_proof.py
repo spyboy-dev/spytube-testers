@@ -125,7 +125,7 @@ def find_row_on_fresh_sheet(title, tmdb, tv, want):
     """Relaunch, then scan down to the exact wanted row (chip +
     quality text incl. size + subtitle). Returns row with fresh
     coordinates or None."""
-    launch(title, tmdb, tv, sheet="quality"); time.sleep(40); dismiss()
+    launch(title, tmdb, tv, sheet="quality"); time.sleep(55); dismiss()
     last = None; stale = 0; empty = 0
     for i in range(90):
         root = dump()
@@ -133,6 +133,12 @@ def find_row_on_fresh_sheet(title, tmdb, tv, want):
         rs = rows(root)
         for r in rs:
             if row_key(r) == row_key(want): return r
+            # Loose match for unique-chip providers: size/subtitle
+            # text can change between launches (late legs re-sort).
+            if want["chip"] not in ("Torrent", "MovieBox") and \
+                    r["chip"] == want["chip"] and height(r) == height(want) and \
+                    lang_rank(r["subtitle"]) == lang_rank(want["subtitle"]):
+                return r
         sig = tuple(row_key(r) for r in rs)
         if not rs:
             empty += 1
@@ -215,6 +221,12 @@ def attempt(name, title, tmdb, tv, want, accept, wait_s=85):
         shot(name + "-row-not-found"); save_log(name)
         r = {"test": name, "result": "row-not-found-on-relaunch", "want": want}
         RESULTS.append(r); print(name, "RESULT", json.dumps(r), flush=True); return r
+    # Re-confirm coordinates: late legs re-sort the sheet and a
+    # stale y taps the neighbouring row (run 53276273996 try2/3).
+    root = dump()
+    for r in rows(root):
+        if row_key(r) == row_key(row):
+            row = r; break
     print(name, "tap row", row, flush=True)
     adb("logcat", "-c"); tap(row["x"], row["y"], 3)
     info = wait_exact(name, accept, wait_s)
@@ -258,19 +270,6 @@ def seek_and_label(root):
         if d == "Seek": seek = b
         if t in ("Fit", "Zoom", "Fill"): labels[t] = (x, y, b)
     return seek, labels
-def reveal_controls(expect=None):
-    """Dump first; centre tap only when controls are hidden
-    (when visible, centre is the Pause button)."""
-    for i in range(5):
-        root = dump()
-        seek, labels = seek_and_label(root)
-        if seek and labels and (expect is None or expect in labels):
-            return root, seek, labels
-        if seek and labels and expect is not None and expect not in labels:
-            return root, seek, labels
-        tap(1200, 540, 0.8)
-    root = dump(); seek, labels = seek_and_label(root)
-    return root, seek, labels
 def fit_test():
     name = "fit-zoom-fill"
     launch("Deadpool & Wolverine", 533535, False, sheet=None)
@@ -279,40 +278,41 @@ def fit_test():
         time.sleep(12); dismiss()
         pts = parse_positions(logcat_text())
         if any(p["playing"] and p["pos"] > 0 for p in pts): playing = True; break
+    # Pause first: controls auto-hide in 3.5s while playing and a
+    # uiautomator dump takes longer than that on this emulator.
+    # Paused, controls stay and dumps/screenshots are stable.
+    paused = False
+    for i in range(6):
+        tap(1200, 540, 0.9)
+        root = dump()
+        descs = [d for t, d, x, y, b in nodes(root) if d]
+        print(name, "pause try", i, descs, flush=True)
+        if "Play" in descs:
+            paused = True; break
+        if "Pause" in descs:
+            tap(1200, 540, 1.0)
+            root = dump()
+            descs = [d for t, d, x, y, b in nodes(root) if d]
+            if "Play" in descs:
+                paused = True; break
     steps = []
     for expect in ("Fit", "Zoom", "Fill", "Fit"):
-        root, seek, labels = reveal_controls(expect)
-        dump(save=name + "-" + expect.lower() + "-ui")
+        root = dump(save=name + "-" + expect.lower() + "-ui")
+        seek, labels = seek_and_label(root)
         shot(name + "-" + expect.lower())
         steps.append({"mode": expect, "seek_bounds": seek,
                       "label_bounds": labels.get(expect, (None, None, None))[2],
                       "labels_seen": sorted(labels.keys())})
         print(name, expect, "seek", seek, "labels", labels, flush=True)
-        if expect not in labels:
+        if expect not in labels or len(steps) == 4:
             break
-        if expect == "Fit" and len(steps) == 4:
-            break
-        # Tap the mode button; verify the label actually changed,
-        # retrying if controls auto-hid before the tap landed.
-        nxt = {"Fit": "Zoom", "Zoom": "Fill", "Fill": "Fit"}[expect]
-        for try_i in range(3):
-            root, seek, labels = reveal_controls(expect)
-            if expect not in labels:
-                break
-            x, y, b = labels[expect]; tap(x, y, 1.2)
-            root = dump(); seek2, labels2 = seek_and_label(root)
-            if nxt in labels2:
-                break
-            if not labels2:
-                # Controls hid; next loop reveal will show the mode.
-                root, seek2, labels2 = reveal_controls(nxt)
-                if nxt in labels2:
-                    break
+        x, y, b = labels[expect]; tap(x, y, 1.5)
     bounds = [s["seek_bounds"] for s in steps]
     fixed = bool(len(steps) == 4 and all(bounds) and len(set(bounds)) == 1
                  and all(s["mode"] in s["labels_seen"] for s in steps))
     r = {"test": name, "result": "PASS" if fixed else "FAIL",
-         "auto_playing": playing, "steps": steps, "seek_bounds_fixed": fixed}
+         "auto_playing": playing, "paused": paused, "steps": steps,
+         "seek_bounds_fixed": fixed}
     RESULTS.append(r); save_log(name)
     print(name, "RESULT", json.dumps(r), flush=True)
     return r
@@ -341,69 +341,71 @@ def main():
     with open(os.path.join(OUT, "results.json"), "w") as f: json.dump(RESULTS, f, indent=1)
     # --- Fit/Zoom/Fill progress bar fixed size ---
     fit_test()
-    # --- Exact provider taps, Deadpool ---
+    # --- Targeted exact taps (run 53276273996 unresolved) ---
     plan = [
-        ("moviebox", rank_moviebox, ["MovieBox"], 85, 3),
-        ("nxsha", rank_chip("NxSha", 1080), ["NxSha*"], 85, 1),
-        ("4khdhub", rank_chip("4KHDHub", 1080), ["4KHDHub"], 95, 1),
-        ("hdhub4u", rank_chip("HDHub4U", 1080), ["HDHub4U"], 95, 1),
-        ("stremio-hdhub", rank_chip("Stremio", 1080), ["Stremio"], 95, 1),
-        ("stremio-desiflix", rank_chip("DesiFlix", 1080), ["DesiFlix"], 95, 1),
+        ("nxsha", rank_chip("NxSha", 1080), ["NxSha*"], 85, 2),
+        ("stremio-desiflix", rank_chip("DesiFlix", 720), ["DesiFlix"], 95, 1),
+        ("hdhub4u-alt", rank_chip("HDHub4U", 2160), ["HDHub4U"], 95, 2),
+        ("moviebox-360", rank_moviebox, ["MovieBox"], 85, 2),
     ]
     for name, rank, accept, wait_s, max_attempts in plan:
         cands = candidates(seen, rank)
+        if name == "moviebox-360":
+            cands = [r for r in cands if height(r) == 360] or cands
         if not cands:
             RESULTS.append({"test": name, "result": "absent", "counts": counts})
             print(name, "ABSENT counts", counts, flush=True); continue
         for ai, want in enumerate(cands[:max_attempts]):
             r = attempt(name if ai == 0 else name + "-try" + str(ai + 1),
                         "Deadpool & Wolverine", 533535, False, want, accept, wait_s)
-            # MovieBox-chip rows can be Dramachi origin: only a
-            # provider mismatch earns another distinct row.
             if r["result"] == "PASS": break
-            if name != "moviebox": break
-            if r.get("providers_seen") and "MovieBox" in r["providers_seen"]: break
         with open(os.path.join(OUT, "results.json"), "w") as f: json.dump(RESULTS, f, indent=1)
-    # --- Torrent + Torrentio pool (both chip Torrent) ---
-    pool = candidates(seen, rank_torrent_pool)
+    # --- Torrent (non-Torrentio): 720p Hindi seeders row first,
+    # then English 2160 rows (torrent-search origin). ---
+    pool_all = candidates(seen, rank_torrent_pool)
+    pool = [r for r in pool_all if height(r) == 720 and lang_rank(r["subtitle"]) == 0]
+    pool += [r for r in pool_all if height(r) == 2160 and lang_rank(r["subtitle"]) == 2]
+    pool += pool_all
+    seen_keys = set(); pool2 = []
+    for r in pool:
+        if row_key(r) not in seen_keys:
+            seen_keys.add(row_key(r)); pool2.append(r)
     found = {}
-    if not pool:
-        RESULTS.append({"test": "torrent-pool", "result": "absent", "counts": counts})
-    for ai, want in enumerate(pool[:4]):
-        if len(found) >= 2: break
-        name = "torrent-pool-try" + str(ai + 1)
-        # Accept either; classification by actual Position provider.
+    for ai, want in enumerate(pool2[:3]):
+        name = "torrent-try" + str(ai + 1)
         r = attempt(name, "Deadpool & Wolverine", 533535, False, want,
                     ["Torrent", "Torrentio"], 110)
-        cache = torrent_cache_listing(name)
-        r["torrent_cache_during"] = cache
+        r["torrent_cache_during"] = torrent_cache_listing(name)
         provs = [p["provider"] for p in r.get("positions", []) if p["playing"]]
         for prov in ("Torrent", "Torrentio"):
             if prov in provs and r["exact_delta_ms"] > 4000 and not r["fallback_markers"]:
                 found[prov] = name
-        print("torrent-pool found", found, flush=True)
+        if "Torrent" in found: break
         with open(os.path.join(OUT, "results.json"), "w") as f: json.dump(RESULTS, f, indent=1)
-    RESULTS.append({"test": "torrent-and-torrentio", "found_advancing": found,
-                    "pool_rows": pool[:8]})
-    # Cache after leaving the player.
+    RESULTS.append({"test": "torrent-found", "found_advancing": found})
     adb("shell", "input", "keyevent", "4"); time.sleep(3)
     RESULTS.append({"test": "torrent-cache-after-exit",
                     "listing": torrent_cache_listing("after-exit")})
-    # --- Dramachi, Squid Game S1E1 ---
-    launch("Squid Game", 93405, True, sheet="quality")
-    time.sleep(50); dismiss(); shot("squid-sheet-top")
-    seen_sq = scan_all()
-    counts_sq = {}
-    for r in seen_sq: counts_sq[r["chip"]] = counts_sq.get(r["chip"], 0) + 1
-    print("squid seen counts", counts_sq, flush=True)
-    print("squid seen", json.dumps(seen_sq), flush=True)
-    RESULTS.append({"test": "squid-sheet-scan", "counts": counts_sq, "seen": seen_sq})
-    cands = candidates(seen_sq, rank_dramachi)
-    if not cands:
-        RESULTS.append({"test": "dramachi", "result": "absent", "counts": counts_sq})
-        print("dramachi ABSENT", counts_sq, flush=True)
-    else:
-        attempt("dramachi", "Squid Game", 93405, True, cands[0], ["Dramachi"], 85)
+    # --- Dramachi, Squid Game S1E1, long wait + second pass ---
+    for pass_i in range(2):
+        launch("Squid Game", 93405, True, sheet="quality")
+        time.sleep(90); dismiss(); shot("squid-sheet-top-" + str(pass_i))
+        seen_sq = scan_all()
+        counts_sq = {}
+        for r in seen_sq: counts_sq[r["chip"]] = counts_sq.get(r["chip"], 0) + 1
+        print("squid seen counts", counts_sq, flush=True)
+        print("squid seen", json.dumps(seen_sq), flush=True)
+        RESULTS.append({"test": "squid-sheet-scan-" + str(pass_i),
+                        "counts": counts_sq, "seen": seen_sq})
+        cands = candidates(seen_sq, rank_dramachi)
+        if cands:
+            attempt("dramachi", "Squid Game", 93405, True, cands[0],
+                    ["Dramachi"], 85)
+            break
+        if pass_i == 1:
+            RESULTS.append({"test": "dramachi", "result": "absent",
+                            "counts": counts_sq})
+            print("dramachi ABSENT", counts_sq, flush=True)
     with open(os.path.join(OUT, "results.json"), "w") as f: json.dump(RESULTS, f, indent=1)
     print("SUMMARY", json.dumps([{"test": r.get("test"), "result": r.get("result"),
           "delta": r.get("exact_delta_ms"), "providers": r.get("providers_seen")}
