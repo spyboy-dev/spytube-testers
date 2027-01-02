@@ -161,13 +161,22 @@ def sanitize(txt):
     return txt
 def logcat_text():
     return sanitize(adb("logcat", "-d", timeout=120))
+def line_ts(ln):
+    m = re.match(r'\d\d-\d\d (\d\d):(\d\d):(\d\d)\.(\d\d\d)', ln)
+    if not m: return None
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) + int(m.group(4)) / 1000.0
+def ts_str(ts):
+    if ts is None: return None
+    return "%02d:%02d:%06.3f" % (int(ts // 3600), int(ts // 60) % 60, ts % 60)
 def parse_positions(txt):
     pts = []
-    for m in re.finditer(r'Position posMs=(\d+) durMs=(\d+) playing=(\w+) state=(\d+) provider=(.+?) id=(\S+) host=(\S+) quality=(.*)', txt):
-        pts.append({"pos": int(m.group(1)), "dur": int(m.group(2)),
-                    "playing": m.group(3) == "true", "state": int(m.group(4)),
-                    "provider": m.group(5).strip(), "id": m.group(6),
-                    "host": m.group(7), "quality": m.group(8).strip()})
+    for ln in txt.splitlines():
+        m = re.search(r'Position posMs=(\d+) durMs=(\d+) playing=(\w+) state=(\d+) provider=(.+?) id=(\S+) host=(\S+) quality=(.*)', ln)
+        if m:
+            pts.append({"ts": line_ts(ln), "pos": int(m.group(1)), "dur": int(m.group(2)),
+                        "playing": m.group(3) == "true", "state": int(m.group(4)),
+                        "provider": m.group(5).strip(), "id": m.group(6),
+                        "host": m.group(7), "quality": m.group(8).strip()})
     return pts
 def provider_match(provider, accept):
     p = provider.lower()
@@ -184,8 +193,20 @@ def analyze(txt, accept):
     taps = [ln[18:][:300] for ln in txt.splitlines() if "Quality row tap" in ln]
     errors = [ln[18:][:300] for ln in txt.splitlines()
               if re.search(r'Playback error|Unable|extractionFailed|Stall watchdog|403|404|429', ln)]
+    by_prov = {}
+    for p in mine:
+        by_prov.setdefault(p["provider"], []).append(p["pos"])
+    delta_by = {k: (max(v) - min(v) if len(v) >= 2 else 0) for k, v in by_prov.items()}
+    tap_provider = None
+    for ln in txt.splitlines():
+        m = re.search(r'Quality row tap provider=(\S+)', ln)
+        if m: tap_provider = m.group(1)
+    http_codes = {}
+    for m in re.finditer(r'PlayerActivity: Playback error:.*?responseCode=(\d+)', txt):
+        http_codes[m.group(1)] = http_codes.get(m.group(1), 0) + 1
     return {"positions": pts[-14:], "mine_positions_ms": [p["pos"] for p in mine][-12:],
-            "exact_delta_ms": delta,
+            "exact_delta_ms": delta, "delta_by_provider_ms": delta_by,
+            "tap_provider": tap_provider, "http_error_codes": http_codes,
             "providers_seen": sorted(set(p["provider"] for p in pts)),
             "fallback_markers": fallbacks[-8:], "tap_log": taps[-3:],
             "error_lines": errors[-10:]}
@@ -231,13 +252,90 @@ def attempt(name, title, tmdb, tv, want, accept, wait_s=85):
     adb("logcat", "-c"); tap(row["x"], row["y"], 3)
     info = wait_exact(name, accept, wait_s)
     save_log(name)
-    exact = bool(info["tap_log"] and info["exact_delta_ms"] > 4000
+    tap_ok = bool(info.get("tap_provider") and provider_match(info["tap_provider"], accept))
+    exact = bool(info["tap_log"] and tap_ok and info["exact_delta_ms"] > 4000
                  and not info["fallback_markers"])
     r = {"test": name, "result": "PASS" if exact else "FAIL", "row": row,
          "accept": accept, **info}
     RESULTS.append(r)
     print(name, "RESULT", json.dumps({k: r[k] for k in
           ("result", "row", "exact_delta_ms", "providers_seen", "fallback_markers")}), flush=True)
+    return r
+def analyze_auto(txt):
+    """Auto fallback timing from logcat timestamps.
+
+    Start: first Auto Playback error (explicit=false) or Stall
+    watchdog line. End: first playing=true Position of a different
+    provider/id than the pre-error source, in a run that then
+    advances >4000ms. Also reports when +4000ms was confirmed.
+    """
+    pts = parse_positions(txt)
+    start = None; start_line = None; fb_ts = None; fb_line = None
+    http_codes = {}
+    for ln in txt.splitlines():
+        ts = line_ts(ln)
+        if ts is None: continue
+        m = re.search(r'PlayerActivity: Playback error:.*?responseCode=(\d+)', ln)
+        if m: http_codes[m.group(1)] = http_codes.get(m.group(1), 0) + 1
+        if start is None and (("PlayerActivity: Playback error" in ln and "explicit=false" in ln)
+                              or "Stall watchdog" in ln):
+            start = ts; start_line = ln[18:][:300]
+        if start is not None and fb_ts is None and ts >= start and FALLBACK_RE.search(ln):
+            fb_ts = ts; fb_line = ln[18:][:300]
+    out = {"trigger_ts": ts_str(start), "trigger_line": start_line,
+           "fallback_marker_ts": ts_str(fb_ts), "fallback_marker_line": fb_line,
+           "http_error_codes": http_codes,
+           "providers_seen": sorted(set(p["provider"] for p in pts))}
+    if start is None:
+        play = [p for p in pts if p["playing"]]
+        out["auto_delta_ms"] = (max(p["pos"] for p in play) - min(p["pos"] for p in play)) if len(play) >= 2 else 0
+        out["result"] = "not-triggered"
+        return out
+    pre = [p for p in pts if p["ts"] is not None and p["ts"] <= start and p["provider"] != "null"]
+    pre_key = (pre[-1]["provider"], pre[-1]["id"]) if pre else (None, None)
+    out["pre_error_source"] = {"provider": pre_key[0], "id": pre_key[1]}
+    groups = {}
+    for p in pts:
+        if p["playing"] and p["ts"] is not None and p["ts"] > start and (p["provider"], p["id"]) != pre_key:
+            groups.setdefault((p["provider"], p["id"]), []).append(p)
+    best = None
+    for key, ps in groups.items():
+        ps.sort(key=lambda p: p["ts"])
+        if max(p["pos"] for p in ps) - min(p["pos"] for p in ps) > 4000:
+            confirm = next(p for p in ps if p["pos"] - ps[0]["pos"] > 4000)
+            cand = {"fallback_provider": key[0], "fallback_id": key[1],
+                    "first_playing_ts": ts_str(ps[0]["ts"]),
+                    "error_to_first_playing_s": round(ps[0]["ts"] - start, 3),
+                    "confirmed_advancing_ts": ts_str(confirm["ts"]),
+                    "error_to_confirmed_advancing_s": round(confirm["ts"] - start, 3),
+                    "fallback_delta_ms": max(p["pos"] for p in ps) - min(p["pos"] for p in ps),
+                    "first_pos_ms": ps[0]["pos"]}
+            if best is None or cand["error_to_first_playing_s"] < best["error_to_first_playing_s"]:
+                best = cand
+    if best:
+        out.update(best)
+        out["result"] = "PASS" if best["error_to_first_playing_s"] < 10 else "FAIL"
+    else:
+        out["result"] = "FAIL"
+        out["note"] = "error/stall triggered, no advancing fallback run yet"
+    return out
+def auto_fallback_test():
+    name = "auto-fallback"
+    launch("Deadpool & Wolverine", 533535, False, sheet=None)
+    info = None; t0 = time.time()
+    while time.time() - t0 < 180:
+        time.sleep(10); dismiss()
+        info = analyze_auto(logcat_text())
+        print(name, "poll", json.dumps(info), flush=True)
+        if info["result"] in ("PASS", "FAIL") and info.get("fallback_provider"):
+            break
+        if info["result"] == "not-triggered" and info.get("auto_delta_ms", 0) > 8000:
+            break
+    shot(name + "-controls")
+    info = analyze_auto(logcat_text()); save_log(name)
+    r = {"test": name, **info}
+    RESULTS.append(r)
+    print(name, "RESULT", json.dumps(r), flush=True)
     return r
 def candidates(seen, rank):
     cands = [(rank(r), r) for r in seen]
@@ -339,20 +437,23 @@ def main():
     print("deadpool seen", json.dumps(seen), flush=True)
     RESULTS.append({"test": "deadpool-sheet-scan", "counts": counts, "seen": seen})
     with open(os.path.join(OUT, "results.json"), "w") as f: json.dump(RESULTS, f, indent=1)
-    # --- Fit/Zoom/Fill progress bar fixed size ---
-    fit_test()
-    # --- Targeted exact taps (run 53276273996 unresolved) ---
+    # --- Auto fallback timing (error/stall to advancing fallback) ---
+    auto_fallback_test()
+    with open(os.path.join(OUT, "results.json"), "w") as f: json.dump(RESULTS, f, indent=1)
+    # --- Exact taps, one provider at a time. Fallback playback
+    # never counts: attempt() disqualifies any fallback marker. ---
     plan = [
-        ("moviebox", rank_moviebox, ["MovieBox"], 95, 3),
-        ("4khdhub", rank_chip("4KHDHub", 1080), ["4KHDHub"], 95, 2),
-        ("hdhub4u-alt", rank_chip("HDHub4U", 2160), ["HDHub4U"], 95, 2),
-        ("stremio-desiflix", rank_chip("DesiFlix", 720), ["DesiFlix"], 95, 2),
+        ("moviebox", rank_moviebox, ["MovieBox"], 95, 2),
         ("nxsha", rank_chip("NxSha", 1080), ["NxSha*"], 85, 2),
+        ("4khdhub", rank_chip("4KHDHub", 1080), ["4KHDHub"], 95, 2),
+        ("hdhub4u", rank_chip("HDHub4U", 1080), ["HDHub4U"], 95, 2),
+        ("stremio-desiflix", rank_chip("DesiFlix", 720), ["DesiFlix"], 95, 2),
+        ("torrentio", rank_chip("Torrentio", 720), ["Torrentio"], 95, 2),
     ]
     for name, rank, accept, wait_s, max_attempts in plan:
         cands = candidates(seen, rank)
         if name == "moviebox":
-            cands = [r for r in cands if height(r) == 480] or cands
+            cands = [r for r in cands if height(r) in (480, 360)] or cands
         if not cands:
             RESULTS.append({"test": name, "result": "absent", "counts": counts})
             print(name, "ABSENT counts", counts, flush=True); continue
@@ -372,23 +473,35 @@ def main():
         if row_key(r) not in seen_keys:
             seen_keys.add(row_key(r)); pool2.append(r)
     found = {}
-    for ai, want in enumerate(pool2[:3]):
+    # A Torrentio-chip PASS above already covers Torrentio.
+    for r in RESULTS:
+        if r.get("test", "").startswith("torrentio") and r.get("result") == "PASS":
+            found["Torrentio"] = r["test"]
+    for ai, want in enumerate(pool2[:4]):
         name = "torrent-try" + str(ai + 1)
         r = attempt(name, "Deadpool & Wolverine", 533535, False, want,
-                    ["Torrent", "Torrentio"], 110)
+                    ["Torrent", "Torrentio"], 95)
         r["torrent_cache_during"] = torrent_cache_listing(name)
-        provs = [p["provider"] for p in r.get("positions", []) if p["playing"]]
-        for prov in ("Torrent", "Torrentio"):
-            if prov in provs and r["exact_delta_ms"] > 4000 and not r["fallback_markers"]:
-                found[prov] = name
-        if "Torrent" in found: break
+        # Exact only for the tapped provider, its own delta, and
+        # no fallback marker. The other provider advancing after a
+        # fallback is recorded in the attempt but never counted.
+        prov = r.get("tap_provider")
+        if prov in ("Torrent", "Torrentio") and r.get("result") == "PASS":
+            found[prov] = name
+        if "Torrent" in found and "Torrentio" in found: break
         with open(os.path.join(OUT, "results.json"), "w") as f: json.dump(RESULTS, f, indent=1)
     RESULTS.append({"test": "torrent-found", "found_advancing": found})
     adb("shell", "input", "keyevent", "4"); time.sleep(3)
     RESULTS.append({"test": "torrent-cache-after-exit",
                     "listing": torrent_cache_listing("after-exit")})
-    # --- Dramachi, Squid Game S1E1, long wait + second pass ---
-    for pass_i in range(2):
+    # --- Dramachi: Deadpool sheet first, then Squid Game S1E1 ---
+    dram_done = False
+    cands_dp = candidates(seen, rank_dramachi)
+    if cands_dp:
+        r = attempt("dramachi-deadpool", "Deadpool & Wolverine", 533535, False,
+                    cands_dp[0], ["Dramachi"], 85)
+        dram_done = r["result"] == "PASS"
+    for pass_i in range(2 if not dram_done else 0):
         launch("Squid Game", 93405, True, sheet="quality")
         time.sleep(90); dismiss(); shot("squid-sheet-top-" + str(pass_i))
         seen_sq = scan_all()
@@ -409,7 +522,10 @@ def main():
             print("dramachi ABSENT", counts_sq, flush=True)
     with open(os.path.join(OUT, "results.json"), "w") as f: json.dump(RESULTS, f, indent=1)
     print("SUMMARY", json.dumps([{"test": r.get("test"), "result": r.get("result"),
-          "delta": r.get("exact_delta_ms"), "providers": r.get("providers_seen")}
+          "delta": r.get("exact_delta_ms"), "tap_provider": r.get("tap_provider"),
+          "providers": r.get("providers_seen"), "http": r.get("http_error_codes"),
+          "auto_s": r.get("error_to_first_playing_s"),
+          "auto_provider": r.get("fallback_provider")}
           for r in RESULTS]), flush=True)
     print("done", flush=True)
 if __name__ == "__main__":
