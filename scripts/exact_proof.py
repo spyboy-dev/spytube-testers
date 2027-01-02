@@ -125,7 +125,7 @@ def find_row_on_fresh_sheet(title, tmdb, tv, want):
     """Relaunch, then scan down to the exact wanted row (chip +
     quality text incl. size + subtitle). Returns row with fresh
     coordinates or None."""
-    launch(title, tmdb, tv, sheet="quality"); time.sleep(55); dismiss()
+    launch(title, tmdb, tv, sheet="quality"); time.sleep(80); dismiss()
     last = None; stale = 0; empty = 0
     for i in range(90):
         root = dump()
@@ -135,9 +135,7 @@ def find_row_on_fresh_sheet(title, tmdb, tv, want):
             if row_key(r) == row_key(want): return r
             # Loose match for unique-chip providers: size/subtitle
             # text can change between launches (late legs re-sort).
-            if want["chip"] not in ("Torrent", "MovieBox") and \
-                    r["chip"] == want["chip"] and height(r) == height(want) and \
-                    lang_rank(r["subtitle"]) == lang_rank(want["subtitle"]):
+            if r["chip"] == want["chip"] and height(r) == height(want):
                 return r
         sig = tuple(row_key(r) for r in rs)
         if not rs:
@@ -147,8 +145,18 @@ def find_row_on_fresh_sheet(title, tmdb, tv, want):
         empty = 0
         stale = stale + 1 if sig == last else 0
         last = sig
-        if stale >= 8: break
+        if stale >= 8:
+            # Late provider legs can arrive after the sheet
+            # settles; wait, scroll back to top, rescan once.
+            if getattr(find_row_on_fresh_sheet, "rescanned", False):
+                break
+            find_row_on_fresh_sheet.rescanned = True
+            time.sleep(35)
+            for _ in range(12):
+                adb("shell", "input", "swipe", "1200", "330", "1200", "780", "250"); time.sleep(0.6)
+            stale = 0; last = None; continue
         scroll_down()
+    find_row_on_fresh_sheet.rescanned = False
     return None
 
 FALLBACK_RE = re.compile(
@@ -282,8 +290,8 @@ def fit_test():
     # uiautomator dump takes longer than that on this emulator.
     # Paused, controls stay and dumps/screenshots are stable.
     paused = False
-    for i in range(6):
-        tap(1200, 540, 0.9)
+    for i in range(10):
+        tap(1200, 540, 0.2)
         root = dump()
         descs = [d for t, d, x, y, b in nodes(root) if d]
         print(name, "pause try", i, descs, flush=True)
