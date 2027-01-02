@@ -197,16 +197,16 @@ def analyze(txt, accept):
     for p in mine:
         by_prov.setdefault(p["provider"], []).append(p["pos"])
     delta_by = {k: (max(v) - min(v) if len(v) >= 2 else 0) for k, v in by_prov.items()}
-    tap_provider = None
+    tap_provider = None; tap_id = None
     for ln in txt.splitlines():
-        m = re.search(r'Quality row tap provider=(\S+)', ln)
-        if m: tap_provider = m.group(1)
+        m = re.search(r'Quality row tap provider=(\S+).*? id=(\S+)', ln)
+        if m: tap_provider = m.group(1); tap_id = m.group(2)
     http_codes = {}
     for m in re.finditer(r'PlayerActivity: Playback error:.*?responseCode=(\d+)', txt):
         http_codes[m.group(1)] = http_codes.get(m.group(1), 0) + 1
     return {"positions": pts[-14:], "mine_positions_ms": [p["pos"] for p in mine][-12:],
             "exact_delta_ms": delta, "delta_by_provider_ms": delta_by,
-            "tap_provider": tap_provider, "http_error_codes": http_codes,
+            "tap_provider": tap_provider, "tap_id": tap_id, "http_error_codes": http_codes,
             "providers_seen": sorted(set(p["provider"] for p in pts)),
             "fallback_markers": fallbacks[-8:], "tap_log": taps[-3:],
             "error_lines": errors[-10:]}
@@ -252,7 +252,11 @@ def attempt(name, title, tmdb, tv, want, accept, wait_s=85):
     adb("logcat", "-c"); tap(row["x"], row["y"], 3)
     info = wait_exact(name, accept, wait_s)
     save_log(name)
-    tap_ok = bool(info.get("tap_provider") and provider_match(info["tap_provider"], accept))
+    # Dramachi rows carry chip/tap provider MovieBox but id
+    # dramachi-* and Position provider Dramachi (run 53316685890).
+    tap_ok = bool(info.get("tap_provider") and provider_match(info["tap_provider"], accept)) or \
+        bool(info.get("tap_id") and any(info["tap_id"].lower().startswith(a.rstrip("*").lower() + "-")
+                                        for a in accept))
     exact = bool(info["tap_log"] and tap_ok and info["exact_delta_ms"] > 4000
                  and not info["fallback_markers"])
     r = {"test": name, "result": "PASS" if exact else "FAIL", "row": row,
