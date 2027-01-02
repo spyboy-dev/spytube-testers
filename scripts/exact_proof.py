@@ -58,19 +58,23 @@ def launch(title, tmdb, tv=False, sheet=None):
 CHIPS = ("MovieBox", "NxSha", "4KHDHub", "HDHub4U", "Stremio", "Torrent",
          "Dramachi", "DesiFlix", "Torrentio")
 def rows(root):
+    # Current sheet layout (run 53274969855 ui.xml): quality title
+    # and chip share one line, subtitle below. e.g. quality
+    # [864,482][1248,532], chip 4KHDHub [1275,495][1364,519],
+    # subtitle [864,537][1536,579].
     ns = nodes(root); out = []
     for chip, x, y in [(t, x, y) for t, d, x, y, b in ns if t in CHIPS]:
-        qual_c = [(y - yy, t) for t, d, xx, yy, b in ns
+        qual_c = [(abs(yy - y), t) for t, d, xx, yy, b in ns
                   if re.match(r"^(2160|1440|1080|720|540|480|360|240)p\b", t)
-                  and 25 < (y - yy) < 115 and xx < x]
+                  and abs(yy - y) < 45 and xx < x]
         qual = min(qual_c)[1] if qual_c else ""
-        sub_c = [(abs(yy - y), t) for t, d, xx, yy, b in ns
-                 if t and t not in CHIPS and abs(yy - y) < 45 and xx < x - 120
+        sub_c = [(yy - y, t) for t, d, xx, yy, b in ns
+                 if t and t not in CHIPS and 25 < (yy - y) < 115 and xx < x
                  and not re.match(r"^(2160|1440|1080|720|540|480|360|240)p\b", t)]
         sub = min(sub_c)[1] if sub_c else ""
         if qual:
             out.append({"chip": chip, "quality": qual, "subtitle": sub,
-                        "x": max(400, x - 520), "y": y - 32, "chip_x": x, "chip_y": y})
+                        "x": 1000, "y": y + 30, "chip_x": x, "chip_y": y})
     return out
 def row_key(r): return (r["chip"], r["quality"], r["subtitle"])
 def height(r):
@@ -84,10 +88,15 @@ def lang_rank(sub):
 def scroll_down(): adb("shell", "input", "swipe", "1200", "780", "1200", "330", "300"); time.sleep(1.2)
 def ensure_sheet(root=None):
     if root is not None and "Video Quality" in texts(root): return root
-    for attempt in range(2):
+    for attempt in range(3):
         root = dump()
-        if "Video Quality" in texts(root): return root
-        tap(1200, 540, 0.8); tap(1251, 1001, 2.5)
+        ts = texts(root)
+        if "Video Quality" in ts: return root
+        if "Quality" in ts:
+            # Controls already visible: centre tap would hit Pause.
+            tap(1251, 1001, 2.5)
+        else:
+            tap(1200, 540, 0.8); tap(1251, 1001, 2.5)
         root = dump()
         if "Video Quality" in texts(root): return root
     return root
@@ -189,7 +198,10 @@ def wait_exact(name, accept, seconds):
                 not any(provider_match(p, accept) for p in info["providers_seen"][-1:]):
             # Fell back elsewhere; keep a short tail for evidence then stop.
             time.sleep(10); info = analyze(logcat_text(), accept); break
-    tap(1200, 540, 1.2); ts = texts(dump()); hb = shot(name + "-controls")
+    root = dump()
+    if "Quality" not in texts(root):
+        tap(1200, 540, 1.0); root = dump()
+    ts = texts(root); hb = shot(name + "-controls")
     info = analyze(logcat_text(), accept)
     info["ui_texts"] = ts[:20]; info["shot_controls"] = hb
     return info
@@ -246,10 +258,22 @@ def seek_and_label(root):
         if d == "Seek": seek = b
         if t in ("Fit", "Zoom", "Fill"): labels[t] = (x, y, b)
     return seek, labels
+def reveal_controls(expect=None):
+    """Dump first; centre tap only when controls are hidden
+    (when visible, centre is the Pause button)."""
+    for i in range(5):
+        root = dump()
+        seek, labels = seek_and_label(root)
+        if seek and labels and (expect is None or expect in labels):
+            return root, seek, labels
+        if seek and labels and expect is not None and expect not in labels:
+            return root, seek, labels
+        tap(1200, 540, 0.8)
+    root = dump(); seek, labels = seek_and_label(root)
+    return root, seek, labels
 def fit_test():
     name = "fit-zoom-fill"
     launch("Deadpool & Wolverine", 533535, False, sheet=None)
-    # Wait for Auto playback positions (any provider) up to ~90s.
     playing = False
     for i in range(7):
         time.sleep(12); dismiss()
@@ -257,24 +281,36 @@ def fit_test():
         if any(p["playing"] and p["pos"] > 0 for p in pts): playing = True; break
     steps = []
     for expect in ("Fit", "Zoom", "Fill", "Fit"):
-        seek = None; labels = {}
-        for try_i in range(4):
-            tap(1200, 540, 1.0)
-            root = dump(save=name + "-" + expect.lower() + "-ui")
-            seek, labels = seek_and_label(root)
-            if seek and expect in labels: break
-            time.sleep(1)
+        root, seek, labels = reveal_controls(expect)
+        dump(save=name + "-" + expect.lower() + "-ui")
         shot(name + "-" + expect.lower())
         steps.append({"mode": expect, "seek_bounds": seek,
                       "label_bounds": labels.get(expect, (None, None, None))[2],
                       "labels_seen": sorted(labels.keys())})
         print(name, expect, "seek", seek, "labels", labels, flush=True)
-        if expect in labels:
-            x, y, b = labels[expect]; tap(x, y, 1.5)
-        else:
+        if expect not in labels:
             break
+        if expect == "Fit" and len(steps) == 4:
+            break
+        # Tap the mode button; verify the label actually changed,
+        # retrying if controls auto-hid before the tap landed.
+        nxt = {"Fit": "Zoom", "Zoom": "Fill", "Fill": "Fit"}[expect]
+        for try_i in range(3):
+            root, seek, labels = reveal_controls(expect)
+            if expect not in labels:
+                break
+            x, y, b = labels[expect]; tap(x, y, 1.2)
+            root = dump(); seek2, labels2 = seek_and_label(root)
+            if nxt in labels2:
+                break
+            if not labels2:
+                # Controls hid; next loop reveal will show the mode.
+                root, seek2, labels2 = reveal_controls(nxt)
+                if nxt in labels2:
+                    break
     bounds = [s["seek_bounds"] for s in steps]
-    fixed = bool(len(steps) == 4 and all(bounds) and len(set(bounds)) == 1)
+    fixed = bool(len(steps) == 4 and all(bounds) and len(set(bounds)) == 1
+                 and all(s["mode"] in s["labels_seen"] for s in steps))
     r = {"test": name, "result": "PASS" if fixed else "FAIL",
          "auto_playing": playing, "steps": steps, "seek_bounds_fixed": fixed}
     RESULTS.append(r); save_log(name)
